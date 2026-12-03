@@ -6,7 +6,7 @@ import {
   Dices, Eye, Hammer, Trophy, AlertCircle,
   HelpCircle, Copy, Check, Bot, Play, X, ScrollText,
   Settings, Info, Hourglass, Clock, Volume2, VolumeX,
-  BarChart3, Brain, ArrowRightLeft
+  BarChart3, Brain
 } from 'lucide-react';
 
 // ==========================================
@@ -187,7 +187,7 @@ function learnFromFinishedMatch(roomData, scores) {
 }
 
 // ==========================================
-// Game Constants & Secret Roles
+// Game Constants & Secret Roles (v1.0 Official)
 // ==========================================
 const TERRAINS = {
   wood: { name: '森林', res: 'wood', resName: '木材', color: '#2e8b57', stroke: '#1b5e20', icon: '🌲' },
@@ -236,27 +236,27 @@ const ROLES = {
     id: 'fortuneteller',
     name: '占い師',
     icon: '🔮',
-    merit: '他プレイヤーが所持する開発カードの種類をすべて透視できる（※一般カタン主義者は除く）。さらに「勝利点」開発カードを引いた際、勝利点にならない代わりに即座に銀行から好きな資源を2枚獲得する。',
+    merit: '他プレイヤーが所持する開発カードの種類をすべて透視できる（※貴族は除く）。さらに「勝利点」開発カードを引いた際、勝利点にならない代わりに即座に銀行から好きな資源を2枚獲得する。',
     demerit: '自分が持つ「勝利点」開発カードは勝利ポイントにカウントされない。',
   },
   knight: {
     id: 'knight',
     name: '騎士',
     icon: '⚔️',
-    merit: '他プレイヤーの現在の手札枚数を常に把握できる（※一般カタン主義者は除く）。さらに騎士カード使用時に2d6を振り、9以上が出ると相手から資源を2枚奪える（※対象が一般カタン主義者の場合は1枚）。',
-    demerit: '自分以外が「騎士王」になると所持ポイントが -1点 される（※一般カタン主義者が騎士王の場合は無効）。',
+    merit: '他プレイヤーの現在の手札枚数を常に把握できる（※貴族は除く）。さらに騎士カード使用時に2d6を振り、9以上が出ると相手から資源を2枚奪える（※対象が貴族の場合は1枚）。',
+    demerit: '自分以外が「騎士王」になると所持ポイントが -1点 される（※貴族が騎士王の場合は無効）。',
   },
   architect: {
     id: 'architect',
     name: '建築家',
     icon: '📐',
     merit: '通常建設で道を3本つくるごとに、追加で1本の道を無料で建設できる。',
-    demerit: '自分以外が「街道王」になると所持ポイントが -1点 される（※一般カタン主義者が街道王の場合は無効）。',
+    demerit: '自分以外が「街道王」になると所持ポイントが -1点 される（※貴族が街道王の場合は無効）。',
   },
   purist: {
     id: 'purist',
-    name: '一般カタン主義者',
-    icon: '⚖️',
+    name: '貴族',
+    icon: '👑',
     merit: '他プレイヤーの役職能力（メリット・デメリット両方）の影響を一切受けない。初期配置の1つ目の開拓地からは好きな資源を1枚獲得し、2つ目は通常通り最大3枚獲得する。',
     demerit: '特殊な追加アクション能力はない（純粋なカタンの力で戦う）。',
   },
@@ -264,7 +264,7 @@ const ROLES = {
     id: 'saboteur',
     name: '破壊工作員',
     icon: '💣',
-    merit: '自分が盗賊を置いている土地の数字が出た時、本来の持ち主の産出を止めつつ代わりに自分がその資源を1枚横取りできる（※一般カタン主義者は不可）。さらに7が出た際のバースト判定が「9枚以上（手札8枚までセーフ）」に緩和される。',
+    merit: '自分が盗賊を置いている土地の数字が出た時、本来の持ち主の産出を止めつつ代わりに自分がその資源を1枚横取りできる（※貴族は不可）。さらに7が出た際のバースト判定が「9枚以上（手札8枚までセーフ）」に緩和される。',
     demerit: '自分の開拓地を都市にアップグレードするコストが「小麦2・鉱石4」になる（鉱石が1個多く必要）。',
   },
   alchemist: {
@@ -272,7 +272,7 @@ const ROLES = {
     name: '錬金術師',
     icon: '🏛️',
     merit: 'ゲーム中2回まで、自分のターン開始時にサイコロを振る代わりに「7以外の好きな出目」を1つ宣言して出すことができる。',
-    demerit: '「7」が出たとき（誰が出した場合でも）、手札枚数に関わらず必ず手札から1枚を銀行に捨てなければならない（※一般カタン主義者が7を出した時は免除）。',
+    demerit: '「7」が出たとき（誰が出した場合でも）、手札枚数に関わらず必ず手札から1枚を銀行に捨てなければならない（※貴族が7を出した時は免除）。',
   },
 };
 
@@ -393,7 +393,31 @@ function generateBoard() {
 
   const vertexMap = new Map();
   const edgeMap = new Map();
-  const roundKey = (x, y) => `${Math.round(x * 10) / 10}_${Math.round(y * 10) / 10}`;
+  const roundKey = (x, y) => `${Math.round(x)}_${Math.round(y)}`;
+
+  const findOrCreateVertex = (vx, vy, hexId) => {
+    for (const existing of vertexMap.values()) {
+      if (Math.hypot(existing.x - vx, existing.y - vy) < 2.0) {
+        if (!existing.hexIds.includes(hexId)) existing.hexIds.push(hexId);
+        return existing;
+      }
+    }
+    const key = roundKey(vx, vy);
+    const vObj = {
+      id: `v_${vertexMap.size}`,
+      key,
+      x: Math.round(vx * 100) / 100,
+      y: Math.round(vy * 100) / 100,
+      hexIds: [hexId],
+      adjVertexIds: [],
+      edgeIds: [],
+      owner: null,
+      building: null,
+      port: null,
+    };
+    vertexMap.set(vObj.id, vObj);
+    return vObj;
+  };
 
   hexes.forEach((hex) => {
     const corners = [];
@@ -402,29 +426,13 @@ function generateBoard() {
       const angleRad = (Math.PI / 180) * angleDeg;
       const vx = hex.cx + HEX_SIZE * Math.cos(angleRad);
       const vy = hex.cy + HEX_SIZE * Math.sin(angleRad);
-      const key = roundKey(vx, vy);
-      if (!vertexMap.has(key)) {
-        vertexMap.set(key, {
-          id: `v_${vertexMap.size}`,
-          key,
-          x: vx,
-          y: vy,
-          hexIds: [],
-          adjVertexIds: [],
-          edgeIds: [],
-          owner: null,
-          building: null,
-          port: null,
-        });
-      }
-      const vObj = vertexMap.get(key);
-      if (!vObj.hexIds.includes(hex.id)) vObj.hexIds.push(hex.id);
-      corners.push(vObj);
+      corners.push(findOrCreateVertex(vx, vy, hex.id));
     }
 
     for (let i = 0; i < 6; i++) {
       const v1 = corners[i];
       const v2 = corners[(i + 1) % 6];
+      if (v1.id === v2.id) continue;
       const edgeKey = [v1.id, v2.id].sort().join('__');
       if (!edgeMap.has(edgeKey)) {
         edgeMap.set(edgeKey, {
@@ -610,7 +618,7 @@ function createEmptyDiceStats() {
 }
 
 // ==========================================
-// Main Application Component
+// Main Application Component (Official v1.0)
 // ==========================================
 export default function App() {
   const [user, setUser] = useState(null);
@@ -733,7 +741,6 @@ export default function App() {
   const isNormalMode = roomData?.gameMode === 'normal';
 
   // Helper: Can the current user see target player's hand resource count?
-  // Only own hand OR if current user is 'knight' (in hidden mode) and target is NOT 'purist'.
   const canSeePlayerHandCount = (targetIdx) => {
     if (targetIdx === myPlayerIdx) return true;
     if (isNormalMode) return false;
@@ -859,7 +866,7 @@ export default function App() {
 
     const phaseLabelMap = {
       setup_settlement: `定石AI（学習Lv.${cpuBrain.gamesLearned + 1}）が初期開拓地の期待値を計算中…`,
-      purist_first_res: '一般カタン主義者の初回資源ボーナスを選択中…',
+      purist_first_res: '貴族の初回資源ボーナスを選択中…',
       setup_road: '初期街道の拡張ルートを計算中…',
       roll: 'サイコロを振る準備中…',
       discard: 'バースト手札の破棄枚数を計算中…',
@@ -1240,6 +1247,7 @@ export default function App() {
       currentTurn: 0,
       setupStep: 0,
       phase: 'setup_settlement',
+      robberReturnPhase: 'main',
       lastDiceRoll: null,
       longestRoadOwner: null,
       longestRoadLength: 0,
@@ -1361,7 +1369,8 @@ export default function App() {
   };
 
   const handleStartGame = async () => {
-    if (!roomData || roomData.players.length !== 4) return;
+    const playerCount = roomData?.players?.length || 0;
+    if (!roomData || playerCount < 3 || playerCount > 4) return;
     const gMode = roomData.gameMode || 'hidden';
     const rMode = roomData.roleMode || 'random';
     const limit = turnTimeLimitInput || roomData.turnTimeLimit || 60;
@@ -1393,15 +1402,15 @@ export default function App() {
         currentTurn: 0,
         setupStep: 0,
         phase: 'setup_settlement',
-        logs: [...roomData.logs, '🏝️ 通常カタンモードで開拓が始まりました！初期配置（1つ目の開拓地）を行ってください。'],
+        logs: [...roomData.logs, `🏝️ ${playerCount}人対戦・通常カタンモードで開拓が始まりました！初期配置（1つ目の開拓地）を行ってください。`],
       });
       return;
     }
 
-    const activeFourRoles = [...ALL_ROLE_KEYS].sort(() => Math.random() - 0.5).slice(0, 4);
+    const activeRoles = [...ALL_ROLE_KEYS].sort(() => Math.random() - 0.5).slice(0, playerCount);
 
     if (rMode === 'random') {
-      const shuffledRoles = [...activeFourRoles].sort(() => Math.random() - 0.5);
+      const shuffledRoles = [...activeRoles].sort(() => Math.random() - 0.5);
       const updatedPlayers = roomData.players.map((p, idx) => ({
         ...p,
         role: shuffledRoles[idx],
@@ -1428,7 +1437,7 @@ export default function App() {
         phase: 'setup_settlement',
         logs: [
           ...roomData.logs,
-          '🎭 全6役職からランダムに4つの秘密役職が選出・配布されました！',
+          `🎭 全6役職からランダムに${playerCount}つの秘密役職が選出・配布されました！`,
           'ゲーム開始！初期配置（1つ目の開拓地）を行ってください。',
         ],
       });
@@ -1774,8 +1783,9 @@ export default function App() {
 
   const executeBuildSettlement = async (vertexId, pIdx, isSetup) => {
     const player = roomData.players[pIdx];
-    const isSecondSetup = isSetup && roomData.setupStep >= 4;
-    const isFirstSetup = isSetup && roomData.setupStep < 4;
+    const playerCount = roomData.players.length;
+    const isSecondSetup = isSetup && roomData.setupStep >= playerCount;
+    const isFirstSetup = isSetup && roomData.setupStep < playerCount;
     const isPurist = !isNormalMode && player.role === 'purist';
     const newResources = { ...player.resources };
 
@@ -1818,7 +1828,7 @@ export default function App() {
 
     if (isFirstSetup && isPurist) {
       nextPhase = 'purist_first_res';
-      logMsg = `${player.name}（一般カタン主義者）が1つ目の開拓地を配置しました。好きな資源を1枚選択してください。`;
+      logMsg = `${player.name}（貴族）が1つ目の開拓地を配置しました。好きな資源を1枚選択してください。`;
     }
 
     await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
@@ -1954,8 +1964,9 @@ export default function App() {
 
     if (isSetup) {
       const nextStep = roomData.setupStep + 1;
-      const snakeOrder = [0, 1, 2, 3, 3, 2, 1, 0];
-      if (nextStep < 8) {
+      const playerCount = updatedPlayers.length;
+      const snakeOrder = playerCount === 3 ? [0, 1, 2, 2, 1, 0] : [0, 1, 2, 3, 3, 2, 1, 0];
+      if (nextStep < snakeOrder.length) {
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
           players: updatedPlayers,
           board: updatedBoard,
@@ -1970,7 +1981,7 @@ export default function App() {
         await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
           players: updatedPlayers,
           board: updatedBoard,
-          setupStep: 8,
+          setupStep: snakeOrder.length,
           currentTurn: 0,
           phase: 'roll',
           lastSetupVertexId: null,
@@ -2214,7 +2225,12 @@ export default function App() {
   const handleHexClick = async (hex) => {
     if (!isMyTurn || roomData.phase !== 'robber_move') return;
     if (hex.id === roomData.board.robberHexId) return;
-    await executeMoveRobber(hex.id, myPlayerIdx, roomData.robberFromKnight || false);
+    if (previewTarget?.type === 'robber_move' && previewTarget.id === hex.id) {
+      setPreviewTarget(null);
+      await executeMoveRobber(hex.id, myPlayerIdx, roomData.robberFromKnight || false);
+    } else {
+      setPreviewTarget({ type: 'robber_move', id: hex.id });
+    }
   };
 
   const executeMoveRobber = async (hexId, pIdx, isFromKnight = false) => {
@@ -2236,14 +2252,19 @@ export default function App() {
 
     const victimsArr = Array.from(victimIndices);
     const isKnightBonusEligible = !isNormalMode && isFromKnight && mover.role === 'knight';
+    const postRobberPhase = roomData.robberReturnPhase || 'main';
 
     if (victimsArr.length === 0) {
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
         board: updatedBoard,
-        phase: 'main',
+        phase: postRobberPhase,
         robberFromKnight: false,
+        robberReturnPhase: 'main',
         turnDeadline: getNextDeadline(),
-        logs: [...roomData.logs, `🦹 ${mover.name} が盗賊を移動しました（奪える資源を持つ相手はいませんでした）。`],
+        logs: [
+          ...roomData.logs,
+          `🦹 ${mover.name} が盗賊を移動しました（奪える資源を持つ相手はいませんでした）。${postRobberPhase === 'roll' ? '続けてサイコロを振ってください。' : ''}`,
+        ],
       });
       return;
     }
@@ -2329,15 +2350,19 @@ export default function App() {
     });
 
     const logsToAdd = prefixLog ? [prefixLog] : [];
-    logsToAdd.push(`🦹 ${thief.name} が ${victim.name} から資源を ${stolenNames.length}枚 奪いました！`);
+    const postRobberPhase = roomData.robberReturnPhase || 'main';
+    logsToAdd.push(
+      `🦹 ${thief.name} が ${victim.name} から資源を ${stolenNames.length}枚 奪いました！${postRobberPhase === 'roll' ? '続けてサイコロを振ってください。' : ''}`
+    );
 
     await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
       players: updatedPlayers,
       board: boardOverride,
-      phase: 'main',
+      phase: postRobberPhase,
       stealCandidates: [],
       knightStealTargetIdx: null,
       robberFromKnight: false,
+      robberReturnPhase: 'main',
       turnDeadline: getNextDeadline(),
       logs: [...roomData.logs, ...logsToAdd],
     });
@@ -2432,6 +2457,10 @@ export default function App() {
 
   const handlePlayDevCard = async (cardType, pIdx = myPlayerIdx, extraParam = null) => {
     if (!roomData || roomData.playedDevThisTurn || cardType === 'vp') return;
+    const isPreRoll = roomData.phase === 'roll';
+    if (isPreRoll && cardType !== 'knight') return;
+    if (!isPreRoll && roomData.phase !== 'main') return;
+
     const player = roomData.players[pIdx];
     const idxInHand = (player.devCards || []).indexOf(cardType);
     if (idxInHand < 0) return;
@@ -2458,10 +2487,14 @@ export default function App() {
         playedDevThisTurn: true,
         phase: titleCheck.winnerIdx !== null ? 'main' : 'robber_move',
         robberFromKnight: true,
+        robberReturnPhase: isPreRoll ? 'roll' : 'main',
         turnDeadline: getNextDeadline(),
         ...titleCheck,
         status: titleCheck.winnerIdx !== null ? 'finished' : 'playing',
-        logs: [...roomData.logs, `⚔️ ${player.name} が「騎士」カードを使用しました（累計${nextKnights}枚目）！盗賊を移動させてください。`],
+        logs: [
+          ...roomData.logs,
+          `⚔️ ${player.name} が${isPreRoll ? 'ダイスを振る前に' : ''}「騎士」カードを使用しました（累計${nextKnights}枚目）！盗賊を移動させてください。`,
+        ],
       });
       setShowDevModal(false);
       return;
@@ -2799,7 +2832,7 @@ export default function App() {
     if (!forceEnd && !isActuallyMyTurn) return;
 
     const activePlayer = currentRoom.players[currentTurnIdx];
-    const nextTurn = (currentTurnIdx + 1) % 4;
+    const nextTurn = (currentTurnIdx + 1) % currentRoom.players.length;
     const updatedPlayers = currentRoom.players.map((p, idx) => {
       if (idx === currentTurnIdx) {
         return {
@@ -2888,6 +2921,16 @@ export default function App() {
     }
 
     if (phase === 'roll') {
+      if (!roomData.playedDevThisTurn && (bot.devCards || []).includes('knight')) {
+        const currentRobberHex = board.hexes.find((h) => h.id === board.robberHexId);
+        const robberBlocksMe =
+          currentRobberHex &&
+          board.vertices.some((v) => v.owner === pIdx && v.hexIds.includes(currentRobberHex.id));
+        if (robberBlocksMe) {
+          await handlePlayDevCard('knight', pIdx);
+          return;
+        }
+      }
       if (!isNormalMode && bot.role === 'alchemist' && (bot.alchemistUsesLeft || 0) > 0) {
         const numberValues = {};
         board.vertices.forEach((v) => {
@@ -3175,11 +3218,16 @@ export default function App() {
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-100 border-2 border-amber-400 text-3xl mb-3 shadow-inner">
               🏝️
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-stone-800">
-              裏カタン
-            </h1>
+            <div className="flex items-center justify-center gap-2">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-stone-800">
+                裏カタン
+              </h1>
+              <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-black shadow-sm">
+                正式版 v1.0
+              </span>
+            </div>
             <p className="text-xs sm:text-sm font-bold text-amber-700 mt-1">
-              〜正体隠匿・定石学習AI搭載 4人対戦開拓ゲーム〜
+              〜正体隠匿・定石学習AI搭載 3〜4人対戦開拓ゲーム〜
             </p>
             <div className="mt-2 inline-flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full text-[11px] font-bold text-indigo-800">
               <Brain className="w-3.5 h-3.5 text-indigo-600" />
@@ -3251,7 +3299,7 @@ export default function App() {
               <HelpCircle className="w-4 h-4" />
               ゲームモード＆全6役職の解説
             </button>
-            <span className="font-mono text-[10px]">4 Players Max</span>
+            <span className="font-mono text-[10px]">Official v1.0 • 3-4P</span>
           </div>
         </div>
 
@@ -3263,7 +3311,7 @@ export default function App() {
   }
 
   // ==========================================
-  // Screen 2: Waiting Lobby (4 Players Setup)
+  // Screen 2: Waiting Lobby (3-4 Players Setup)
   // ==========================================
   if (roomData.status === 'lobby') {
     const isHost = roomData.hostUid === user?.uid;
@@ -3300,7 +3348,7 @@ export default function App() {
           <div className="mb-4">
             <div className="flex justify-between items-center mb-2">
               <span className="text-xs font-extrabold text-stone-600">
-                参加プレイヤー ({roomData.players.length} / 4人)
+                参加プレイヤー ({roomData.players.length} / 4人・3人から開始可)
               </span>
               {isHost && roomData.players.length < 4 && (
                 <button
@@ -3344,7 +3392,9 @@ export default function App() {
                           )}
                         </div>
                       ) : (
-                        <span className="text-xs font-bold text-stone-400">参加者を待機中…</span>
+                        <span className="text-xs font-bold text-stone-400">
+                          {slotIdx === 3 ? '4人目（任意・3人でも開始可）' : '参加者を待機中…'}
+                        </span>
                       )}
                     </div>
                     <span className="text-xs font-extrabold text-stone-400">{pColor.name}担当</span>
@@ -3394,7 +3444,7 @@ export default function App() {
             {currentGameMode === 'hidden' && (
               <div>
                 <span className="block text-xs font-extrabold text-amber-900 mb-1.5">
-                  🎭 秘密役職の配布ルール（全6種から4つ選出）
+                  🎭 秘密役職の配布ルール（全6種から参加人数分を選出）
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -3459,14 +3509,14 @@ export default function App() {
           {isHost ? (
             <button
               onClick={handleStartGame}
-              disabled={roomData.players.length !== 4}
+              disabled={roomData.players.length < 3 || roomData.players.length > 4}
               className="w-full py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black text-base shadow-xl active:scale-[0.98] transition disabled:opacity-40"
             >
-              {roomData.players.length === 4
+              {roomData.players.length >= 3 && roomData.players.length <= 4
                 ? currentGameMode === 'normal'
-                  ? '🏝️ 通常カタンを開始する！'
-                  : '🎭 裏カタンを開始する！'
-                : `あと ${4 - roomData.players.length}人 揃うと開始できます`}
+                  ? `🏝️ ${roomData.players.length}人で通常カタンを開始する！`
+                  : `🎭 ${roomData.players.length}人で裏カタンを開始する！`
+                : `あと ${3 - roomData.players.length}人 揃うと開始できます（3〜4人対応）`}
             </button>
           ) : (
             <div className="text-center py-3 rounded-2xl bg-stone-100 text-stone-600 text-xs font-bold">
@@ -3506,9 +3556,9 @@ export default function App() {
             </p>
           </div>
 
-          <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className={`mb-4 grid ${roomData.players.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'} gap-2`}>
             {roomData.players.map((p, idx) => {
-              const pColor = PLAYER_COLORS[idx];
+              const pColor = PLAYER_COLORS[p.colorIdx ?? idx];
               const isLocked = Boolean(p.role);
               const isPickedThisRound = Boolean(p.draftPick);
               return (
@@ -3643,7 +3693,7 @@ export default function App() {
   return (
     <div className="h-[100dvh] w-full max-w-full bg-[#0D47A1] flex flex-col overflow-x-hidden overflow-y-hidden font-sans select-none">
       {/* ========================================== */}
-      {/* Top 1/4: Compact Header & 4-Player Summary */}
+      {/* Top 1/4: Compact Header & 3-4 Player Summary */}
       {/* ========================================== */}
       <header className="shrink-0 w-full bg-[#0A367A] text-white px-2 sm:px-3 py-1.5 shadow-md z-20 border-b border-blue-800">
         {/* Top Utility Row */}
@@ -3651,6 +3701,9 @@ export default function App() {
           <div className="flex items-center gap-1.5">
             <span className="font-black text-xs sm:text-sm tracking-tight text-amber-300 flex items-center gap-1">
               {isNormalMode ? '🏝️ 通常カタン' : '🎭 裏カタン'}
+              <span className="text-[9px] font-bold bg-amber-500/25 text-amber-200 border border-amber-400/40 px-1.5 py-0.2 rounded">
+                v1.0
+              </span>
             </span>
             <button
               onClick={copyRoomCode}
@@ -3720,10 +3773,10 @@ export default function App() {
           </div>
         </div>
 
-        {/* 4 Players Compact Summary Bar */}
-        <div className="grid grid-cols-4 gap-1.5">
+        {/* Players Compact Summary Bar (3 or 4 Players) */}
+        <div className={`grid ${roomData.players.length === 3 ? 'grid-cols-3' : 'grid-cols-4'} gap-1.5`}>
           {roomData.players.map((p, idx) => {
-            const pColor = PLAYER_COLORS[idx];
+            const pColor = PLAYER_COLORS[p.colorIdx ?? idx];
             const pScore = scores[idx] || { publicVP: 0, totalPrivateVP: 0, settlements: 0, cities: 0 };
             const isActive = roomData.currentTurn === idx;
             const isMe = idx === myPlayerIdx;
@@ -3832,7 +3885,7 @@ export default function App() {
           <div className="pointer-events-auto bg-[#FDFBF7]/95 backdrop-blur-md border-2 border-amber-400 shadow-lg rounded-2xl px-3.5 py-1.5 flex items-center gap-2 max-w-full">
             <span
               className="w-3 h-3 rounded-full shrink-0"
-              style={{ backgroundColor: PLAYER_COLORS[roomData.currentTurn]?.hex }}
+              style={{ backgroundColor: PLAYER_COLORS[activePlayer?.colorIdx ?? roomData.currentTurn]?.hex }}
             />
             <span className="text-xs sm:text-sm font-black text-stone-800 truncate">
               {roomData.phase === 'setup_settlement' && `${activePlayer?.name}：開拓地を配置（2回タップ確定）`}
@@ -3840,7 +3893,10 @@ export default function App() {
               {roomData.phase === 'setup_road' && `${activePlayer?.name}：開拓地に隣接する道を配置`}
               {roomData.phase === 'roll' && `${activePlayer?.name} のターン：サイコロを振ってください`}
               {roomData.phase === 'discard' && '💥 バースト発生！対象者は手札を破棄してください'}
-              {roomData.phase === 'robber_move' && `${activePlayer?.name}：盗賊を移動させる土地をタップ`}
+              {roomData.phase === 'robber_move' &&
+                (previewTarget?.type === 'robber_move'
+                  ? `🦹 ${activePlayer?.name}：このマスへ移動しますか？（もう一度タップで確定）`
+                  : `${activePlayer?.name}：盗賊を移動させる土地をタップ（2回タップ確定）`)}
               {roomData.phase === 'robber_steal' && `${activePlayer?.name}：資源を奪う相手を選択`}
               {roomData.phase === 'knight_roll' && '⚔️ 騎士能力判定：2d6で9以上なら2枚強奪！'}
               {roomData.phase === 'free_roads' && `🛣️ ボーナス街道を配置（残り ${roomData.freeRoadsRemaining}本）`}
@@ -3944,6 +4000,7 @@ export default function App() {
             const terrain = TERRAINS[hex.terrain];
             const isRobberHere = roomData.board.robberHexId === hex.id;
             const isRobberSelectable = isMyTurn && roomData.phase === 'robber_move' && !isRobberHere;
+            const isRobberPreview = isRobberSelectable && previewTarget?.type === 'robber_move' && previewTarget.id === hex.id;
             const numInfo = hex.number ? NUMBER_STARS[hex.number] : null;
 
             return (
@@ -3955,8 +4012,8 @@ export default function App() {
                 <polygon
                   points={renderHexPolygon(hex.cx, hex.cy, 53)}
                   fill={terrain.color}
-                  stroke={isRobberSelectable ? '#FFEB3B' : '#FDFBF7'}
-                  strokeWidth={isRobberSelectable ? '3.5' : '2.5'}
+                  stroke={isRobberPreview ? '#00E676' : isRobberSelectable ? '#FFEB3B' : '#FDFBF7'}
+                  strokeWidth={isRobberPreview ? '5' : isRobberSelectable ? '3.5' : '2.5'}
                 />
                 <text
                   x={hex.cx}
@@ -4008,12 +4065,28 @@ export default function App() {
                     </text>
                   </g>
                 )}
+
+                {isRobberPreview && (
+                  <g filter="url(#shadow)" opacity="0.92">
+                    <circle cx={hex.cx + 20} cy={hex.cy + 8} r="14" fill="#065F46" stroke="#00E676" strokeWidth="2.5" strokeDasharray="3,2" />
+                    <text x={hex.cx + 20} y={hex.cy + 13} textAnchor="middle" fontSize="14">
+                      🦹
+                    </text>
+                  </g>
+                )}
               </g>
             );
           })}
 
           {roomData.board.edges.map((edge) => {
-            const isOwned = edge.owner !== null;
+            const v1Obj = roomData.board.vertices.find((v) => v.id === edge.v1);
+            const v2Obj = roomData.board.vertices.find((v) => v.id === edge.v2);
+            const x1 = v1Obj ? v1Obj.x : edge.x1;
+            const y1 = v1Obj ? v1Obj.y : edge.y1;
+            const x2 = v2Obj ? v2Obj.x : edge.x2;
+            const y2 = v2Obj ? v2Obj.y : edge.y2;
+
+            const isOwned = typeof edge.owner === 'number';
             const isValid =
               isMyTurn &&
               ((roomData.phase === 'setup_road' && canBuildRoadAt(edge, myPlayerIdx, roomData.lastSetupVertexId)) ||
@@ -4023,6 +4096,10 @@ export default function App() {
 
             if (!isOwned && !isValid) return null;
 
+            const ownerColorHex = isOwned
+              ? PLAYER_COLORS[roomData.players[edge.owner]?.colorIdx ?? edge.owner]?.hex || '#FFFFFF'
+              : '#FFFFFF';
+
             return (
               <g
                 key={edge.id}
@@ -4031,10 +4108,10 @@ export default function App() {
               >
                 {isValid && (
                   <line
-                    x1={edge.x1}
-                    y1={edge.y1}
-                    x2={edge.x2}
-                    y2={edge.y2}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
                     stroke={isPreview ? '#00E676' : '#FFEB3B'}
                     strokeWidth={isPreview ? '11' : '9'}
                     strokeLinecap="round"
@@ -4042,22 +4119,42 @@ export default function App() {
                   />
                 )}
                 {isOwned && (
-                  <line
-                    x1={edge.x1}
-                    y1={edge.y1}
-                    x2={edge.x2}
-                    y2={edge.y2}
-                    stroke={PLAYER_COLORS[edge.owner].hex}
-                    strokeWidth="6.5"
-                    strokeLinecap="round"
-                  />
+                  <g>
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke="#111827"
+                      strokeWidth="10.5"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke="#FFFFFF"
+                      strokeWidth="7.8"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke={ownerColorHex}
+                      strokeWidth="5.2"
+                      strokeLinecap="round"
+                    />
+                  </g>
                 )}
                 {isValid && (
                   <line
-                    x1={edge.x1}
-                    y1={edge.y1}
-                    x2={edge.x2}
-                    y2={edge.y2}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
                     stroke="transparent"
                     strokeWidth="18"
                     strokeLinecap="round"
@@ -4068,7 +4165,7 @@ export default function App() {
           })}
 
           {roomData.board.vertices.map((v) => {
-            const isOwned = v.owner !== null;
+            const isOwned = typeof v.owner === 'number';
             const isValidSetup = isMyTurn && roomData.phase === 'setup_settlement' && canBuildSettlementAt(v, myPlayerIdx, true);
             const isValidSettle = isMyTurn && roomData.phase === 'main' && buildMode === 'settlement' && canBuildSettlementAt(v, myPlayerIdx, false);
             const isValidCity = isMyTurn && roomData.phase === 'main' && buildMode === 'city' && canBuildCityAt(v, myPlayerIdx);
@@ -4098,10 +4195,14 @@ export default function App() {
                 {isOwned && v.building === 'settlement' && (
                   <g filter="url(#shadow)">
                     <polygon
-                      points={`${v.x},${v.y - 10} ${v.x + 9},${v.y - 2} ${v.x + 7},${v.y + 8} ${v.x - 7},${v.y + 8} ${v.x - 9},${v.y - 2}`}
-                      fill={PLAYER_COLORS[v.owner].hex}
+                      points={`${v.x},${v.y - 12} ${v.x + 11},${v.y - 3} ${v.x + 9},${v.y + 10} ${v.x - 9},${v.y + 10} ${v.x - 11},${v.y - 3}`}
+                      fill="#111827"
                       stroke="#FFFFFF"
                       strokeWidth="2"
+                    />
+                    <polygon
+                      points={`${v.x},${v.y - 9.5} ${v.x + 8.5},${v.y - 2} ${v.x + 6.5},${v.y + 7.5} ${v.x - 6.5},${v.y + 7.5} ${v.x - 8.5},${v.y - 2}`}
+                      fill={PLAYER_COLORS[roomData.players[v.owner]?.colorIdx ?? v.owner].hex}
                     />
                   </g>
                 )}
@@ -4109,16 +4210,26 @@ export default function App() {
                 {isOwned && v.building === 'city' && (
                   <g filter="url(#shadow)">
                     <rect
-                      x={v.x - 11}
-                      y={v.y - 10}
-                      width="22"
-                      height="20"
-                      rx="4"
-                      fill={PLAYER_COLORS[v.owner].hex}
-                      stroke="#FFEB3B"
-                      strokeWidth="2.5"
+                      x={v.x - 13}
+                      y={v.y - 12}
+                      width="26"
+                      height="24"
+                      rx="6"
+                      fill="#111827"
+                      stroke="#FFFFFF"
+                      strokeWidth="2"
                     />
-                    <text x={v.x} y={v.y + 4} textAnchor="middle" fontSize="11" fill="#FFF" fontWeight="900">
+                    <rect
+                      x={v.x - 10.5}
+                      y={v.y - 9.5}
+                      width="21"
+                      height="19"
+                      rx="4"
+                      fill={PLAYER_COLORS[roomData.players[v.owner]?.colorIdx ?? v.owner].hex}
+                      stroke="#FDE047"
+                      strokeWidth="1.5"
+                    />
+                    <text x={v.x} y={v.y + 4.5} textAnchor="middle" fontSize="11.5" fill="#FFF" fontWeight="900">
                       🏰
                     </text>
                   </g>
@@ -4168,12 +4279,12 @@ export default function App() {
               })}
             </div>
 
-            {/* 4 Core Bottom Action Buttons */}
-            <div className="grid grid-cols-4 gap-2">
+            {/* 5 Core Bottom Action Buttons (Dev Cards separated from Dice / End Turn) */}
+            <div className="grid grid-cols-5 gap-1.5">
               {!isNormalMode ? (
                 <button
                   onClick={() => setShowRoleModal(true)}
-                  className="py-2.5 px-2 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5"
+                  className="py-2.5 px-1 rounded-2xl bg-purple-700 hover:bg-purple-800 text-white font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5"
                 >
                   <span className="text-base leading-none">{myRoleObj?.icon || '🎭'}</span>
                   <span>自分の役職</span>
@@ -4181,7 +4292,7 @@ export default function App() {
               ) : (
                 <button
                   onClick={() => setShowScoreModal(true)}
-                  className="py-2.5 px-2 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5"
+                  className="py-2.5 px-1 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5"
                 >
                   <span className="text-base leading-none">🏆</span>
                   <span>スコア詳細</span>
@@ -4195,11 +4306,11 @@ export default function App() {
                   setBankGive('wood');
                   setBankGet('brick');
                   resetPlayerTradeSelection();
-                  const firstOther = [0, 1, 2, 3].find((i) => i !== myPlayerIdx) ?? null;
-                  setTargetPlayerIdx(firstOther);
+                  const firstOther = roomData.players.findIndex((_, i) => i !== myPlayerIdx);
+                  setTargetPlayerIdx(firstOther >= 0 ? firstOther : null);
                   setShowTradeModal(true);
                 }}
-                className="py-2.5 px-2 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 disabled:opacity-40"
+                className="py-2.5 px-1 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 disabled:opacity-40"
               >
                 <span className="text-base leading-none">🤝</span>
                 <span>交易</span>
@@ -4208,7 +4319,7 @@ export default function App() {
               <button
                 disabled={!isMyTurn || roomData.phase !== 'main'}
                 onClick={() => setShowBuildMenu(true)}
-                className={`py-2.5 px-2 rounded-2xl font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 disabled:opacity-40 ${
+                className={`py-2.5 px-1 rounded-2xl font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 disabled:opacity-40 ${
                   buildMode
                     ? 'bg-emerald-600 text-white ring-2 ring-emerald-300'
                     : 'bg-amber-600 hover:bg-amber-700 text-white'
@@ -4218,11 +4329,22 @@ export default function App() {
                 <span>{buildMode ? '建設選択中' : '建設・開発'}</span>
               </button>
 
+              <button
+                onClick={() => {
+                  setDevActionType(null);
+                  setShowDevModal(true);
+                }}
+                className="py-2.5 px-1 rounded-2xl bg-indigo-700 hover:bg-indigo-800 text-white font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 relative"
+              >
+                <span className="text-base leading-none">📜</span>
+                <span>開発札({(myPlayer.devCards?.length || 0) + (myPlayer.newDevCards?.length || 0)})</span>
+              </button>
+
               {isMyTurn && roomData.phase === 'roll' ? (
                 <div className="flex gap-1">
                   <button
                     onClick={() => handleRollDice(myPlayerIdx, null)}
-                    className="flex-1 py-2 px-1 rounded-2xl bg-gradient-to-r from-red-500 to-orange-500 text-white font-black text-xs shadow-lg animate-pulse active:scale-95 transition flex flex-col items-center justify-center"
+                    className="flex-1 py-2 px-1 rounded-2xl bg-gradient-to-r from-red-500 to-orange-500 text-white font-black text-[11px] sm:text-xs shadow-lg animate-pulse active:scale-95 transition flex flex-col items-center justify-center"
                   >
                     <Dices className="w-5 h-5" />
                     <span>振る！</span>
@@ -4230,7 +4352,7 @@ export default function App() {
                   {!isNormalMode && myPlayer.role === 'alchemist' && (myPlayer.alchemistUsesLeft || 0) > 0 && (
                     <button
                       onClick={() => setShowAlchemistModal(true)}
-                      className="px-2 rounded-2xl bg-indigo-600 text-white font-black text-[10px] shadow flex flex-col items-center justify-center"
+                      className="px-1.5 rounded-2xl bg-indigo-600 text-white font-black text-[10px] shadow flex flex-col items-center justify-center"
                       title="錬金術師：好きな出目を宣言"
                     >
                       <span>🏛️</span>
@@ -4238,21 +4360,14 @@ export default function App() {
                     </button>
                   )}
                 </div>
-              ) : isMyTurn && roomData.phase === 'main' ? (
-                <button
-                  onClick={() => handleEndTurn(false, false)}
-                  className="py-2.5 px-2 rounded-2xl bg-stone-800 hover:bg-stone-900 text-white font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5"
-                >
-                  <span className="text-base leading-none">⏭️</span>
-                  <span>終了</span>
-                </button>
               ) : (
                 <button
-                  onClick={() => setShowDevModal(true)}
-                  className="py-2.5 px-2 rounded-2xl bg-stone-700 hover:bg-stone-800 text-white font-black text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 relative"
+                  disabled={!isMyTurn || roomData.phase !== 'main'}
+                  onClick={() => handleEndTurn(false, false)}
+                  className="py-2.5 px-1 rounded-2xl bg-stone-800 hover:bg-stone-900 text-white font-black text-[11px] sm:text-xs shadow active:scale-95 transition flex flex-col items-center justify-center gap-0.5 disabled:opacity-40"
                 >
-                  <span className="text-base leading-none">📜</span>
-                  <span>開発札({(myPlayer.devCards?.length || 0) + (myPlayer.newDevCards?.length || 0)})</span>
+                  <span className="text-base leading-none">⏭️</span>
+                  <span>ターン終了</span>
                 </button>
               )}
             </div>
@@ -4318,12 +4433,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Purist First Settlement Resource Choice Modal */}
+      {/* Purist (貴族) First Settlement Resource Choice Modal */}
       {isMyTurn && roomData.phase === 'purist_first_res' && (
         <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
           <div className="bg-[#FDFBF7] rounded-3xl max-w-sm w-full p-5 border-4 border-emerald-500 shadow-2xl">
             <h3 className="font-black text-lg text-emerald-900 flex items-center gap-2 mb-1">
-              ⚖️ 一般カタン主義者：初回資源選択
+              👑 貴族：初回資源選択
             </h3>
             <p className="text-xs text-stone-600 mb-4">
               1つ目の開拓地配置ボーナスとして、銀行から好きな資源を1枚獲得できます。
@@ -4561,12 +4676,12 @@ export default function App() {
 
               <button
                 onClick={() => {
-                  setShowDevModal(true);
                   setShowBuildMenu(false);
+                  setShowDevModal(true);
                 }}
-                className="w-full py-2.5 rounded-xl bg-stone-800 text-white font-black text-xs"
+                className="w-full p-3 rounded-2xl bg-stone-800 text-white font-black text-xs text-center"
               >
-                手持ちの開発カードを使う（{(myPlayer?.devCards?.length || 0) + (myPlayer?.newDevCards?.length || 0)}枚）
+                📜 手持ちの開発カードを見る・使う ({(myPlayer?.devCards?.length || 0) + (myPlayer?.newDevCards?.length || 0)}枚)
               </button>
             </div>
           </div>
@@ -4646,7 +4761,11 @@ export default function App() {
 
                 {(myPlayer.devCards || []).map((c, idx) => {
                   const info = DEV_CARDS[c];
-                  const canPlay = isMyTurn && roomData.phase === 'main' && !roomData.playedDevThisTurn && c !== 'vp';
+                  const canPlay =
+                    isMyTurn &&
+                    !roomData.playedDevThisTurn &&
+                    c !== 'vp' &&
+                    (roomData.phase === 'main' || (roomData.phase === 'roll' && c === 'knight'));
                   return (
                     <div key={`old_${idx}`} className="p-3 rounded-2xl bg-white border border-stone-200 flex items-center justify-between gap-2">
                       <div>
@@ -4654,6 +4773,9 @@ export default function App() {
                           {info.icon} {info.name}
                           {c === 'vp' && !isNormalMode && myPlayer.role === 'fortuneteller' && (
                             <span className="ml-1.5 text-[10px] text-rose-600">(占い師デメリット: 0VP)</span>
+                          )}
+                          {c === 'knight' && isMyTurn && roomData.phase === 'roll' && !roomData.playedDevThisTurn && (
+                            <span className="ml-1.5 text-[10px] text-emerald-700 font-bold">(ダイス前使用OK)</span>
                           )}
                         </div>
                         <div className="text-[11px] text-stone-500">{info.desc}</div>
@@ -4754,8 +4876,8 @@ export default function App() {
                   onClick={() => {
                     setTradeTab('player');
                     resetPlayerTradeSelection();
-                    const firstOther = [0, 1, 2, 3].find((i) => i !== myPlayerIdx) ?? null;
-                    setTargetPlayerIdx(firstOther);
+                    const firstOther = roomData.players.findIndex((_, i) => i !== myPlayerIdx);
+                    setTargetPlayerIdx(firstOther >= 0 ? firstOther : null);
                   }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-black ${
                     tradeTab === 'player' ? 'bg-blue-600 text-white' : 'bg-stone-200 text-stone-700'
@@ -4833,7 +4955,7 @@ export default function App() {
               <div className="space-y-3">
                 <div>
                   <span className="text-xs font-extrabold text-stone-600 block mb-1">交渉相手を選択</span>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className={`grid ${roomData.players.length === 3 ? 'grid-cols-2' : 'grid-cols-3'} gap-1.5`}>
                     {roomData.players.map((p, idx) => {
                       if (idx === myPlayerIdx) return null;
                       return (
@@ -4942,15 +5064,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Burst Discard Modal */}
-      {roomData.phase === 'discard' && myPendingDiscard && (
-        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+      {/* Discard Modal on 7 */}
+      {myPendingDiscard && (
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
           <div className="bg-[#FDFBF7] rounded-3xl max-w-sm w-full p-5 border-4 border-red-500 shadow-2xl">
             <h3 className="font-black text-lg text-red-700 mb-1">
-              {myPendingDiscard.reason === 'alchemist' ? '🏛️ 錬金術師の代償' : '💥 バースト発生！'}
+              💥 手札を {myPendingDiscard.count}枚 破棄してください
             </h3>
             <p className="text-xs text-stone-600 mb-3">
-              手札から合計 <strong>{myPendingDiscard.count}枚</strong> 選んで破棄してください。
+              {myPendingDiscard.reason === 'alchemist'
+                ? '錬金術師の代償：7が出たため必ず1枚捨てます。'
+                : 'バースト発生！手札の半分を銀行へ戻します。'}
             </p>
             <div className="space-y-2 mb-4">
               {RESOURCES.map((r) => (
@@ -5258,7 +5382,7 @@ function RulesHelpModal({ onClose }) {
     <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4" onClick={onClose}>
       <div className="bg-[#FDFBF7] rounded-3xl max-w-lg w-full max-h-[85vh] overflow-y-auto p-6 border-4 border-amber-500 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-between items-center border-b pb-3 mb-4">
-          <h3 className="font-black text-lg text-stone-900">📖 ゲームモード＆全6役職ルール一覧</h3>
+          <h3 className="font-black text-lg text-stone-900">📖 ゲームモード＆全6役職ルール一覧（正式版 v1.0）</h3>
           <button onClick={onClose} className="p-1.5 rounded-full bg-stone-200 text-stone-700">
             <X className="w-5 h-5" />
           </button>
@@ -5266,9 +5390,9 @@ function RulesHelpModal({ onClose }) {
 
         <div className="space-y-4 text-xs text-stone-700">
           <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200">
-            <div className="font-black text-blue-900 mb-1">🎮 選べる2つのゲームモード</div>
+            <div className="font-black text-blue-900 mb-1">🎮 選べる2つのゲームモード（3〜4人対応）</div>
             <ul className="list-disc pl-4 space-y-1">
-              <li><strong>🎭 裏カタンモード</strong>：全6役職から毎試合ランダムに4つが選ばれ、各自に1つずつ秘密裏に配布されます。</li>
+              <li><strong>🎭 裏カタンモード</strong>：全6役職から毎試合ランダムに3〜4つ（参加人数分）が選ばれ、各自に1つずつ秘密裏に配布されます。</li>
               <li><strong>🏝️ 通常カタンモード</strong>：特殊役職なしの王道カタン（10勝利点先取）で対戦できます。</li>
             </ul>
           </div>
