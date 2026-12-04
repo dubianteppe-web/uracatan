@@ -2958,9 +2958,20 @@ export default function App() {
     }
 
     if (phase === 'discard') {
-      const updatedPlayers = roomData.players.map((p) => {
-        const actualIdx = roomData.players.findIndex((pl) => pl.uid === p.uid);
-        const targetPending = (roomData.pendingDiscards || []).find((pd) => pd.playerIdx === actualIdx);
+      const pendingList = roomData.pendingDiscards || [];
+      const pendingBots = pendingList.filter((pd) => roomData.players[pd.playerIdx]?.isBot);
+      const pendingHumans = pendingList.filter((pd) => !roomData.players[pd.playerIdx]?.isBot);
+
+      // If no bots need to discard and human players are still choosing, wait for them!
+      if (pendingBots.length === 0) {
+        if (pendingHumans.length > 0) {
+          setBotStatusText('バーストしたプレイヤーが破棄する資源を選択中…');
+        }
+        return;
+      }
+
+      const updatedPlayers = roomData.players.map((p, idx) => {
+        const targetPending = pendingBots.find((pd) => pd.playerIdx === idx);
         if (!targetPending) return p;
         let rem = targetPending.count;
         const newRes = { ...p.resources };
@@ -2973,11 +2984,16 @@ export default function App() {
         }
         return { ...p, resources: newRes };
       });
+
+      const remainingPending = pendingList.filter((pd) => !roomData.players[pd.playerIdx]?.isBot);
+      const nextPhase = remainingPending.length === 0 ? 'robber_move' : 'discard';
+
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
         players: updatedPlayers,
-        pendingDiscards: [],
-        phase: 'robber_move',
-        logs: [...roomData.logs, '💥 バースト対象プレイヤーが手札を破棄しました。'],
+        pendingDiscards: remainingPending,
+        phase: nextPhase,
+        turnDeadline: getNextDeadline(),
+        logs: [...roomData.logs, '💥 バースト対象CPUが手札を破棄しました。'],
       });
       return;
     }
@@ -5064,9 +5080,10 @@ export default function App() {
               💥 手札を {myPendingDiscard.count}枚 破棄してください
             </h3>
             <p className="text-xs text-stone-600 mb-3">
+              {roomData.lastDiceRoll?.rollerName ? `🎲 ${roomData.lastDiceRoll.rollerName} が「7」を出しました！` : ''}
               {myPendingDiscard.reason === 'alchemist'
                 ? '錬金術師の代償：7が出たため必ず1枚捨てます。'
-                : 'バースト発生！手札の半分を銀行へ戻します。'}
+                : 'バースト発生！捨てる資材を自分で選んで銀行へ戻してください。'}
             </p>
             <div className="space-y-2 mb-4">
               {RESOURCES.map((r) => (
