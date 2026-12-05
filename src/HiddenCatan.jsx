@@ -753,6 +753,7 @@ export default function App() {
         }
       } catch (e) {
         console.error('Auth error:', e);
+        setErrorMsg(`認証エラー: ${e?.code || e?.message || 'Firebase匿名ログインに失敗しました'}`);
       }
     };
     initAuth();
@@ -970,27 +971,47 @@ export default function App() {
   // ==========================================
   // Lobby & Setup Actions
   // ==========================================
+  const ensureSignedInUser = async () => {
+    if (user) return user;
+    if (auth.currentUser) {
+      setUser(auth.currentUser);
+      return auth.currentUser;
+    }
+    const cred = await signInAnonymously(auth);
+    setUser(cred.user);
+    return cred.user;
+  };
+
   const handleCreateRoom = async () => {
     if (!playerName.trim()) {
       setErrorMsg('プレイヤー名を入力してください。');
       return;
     }
-    if (!user) return;
     setLoading(true);
     setErrorMsg('');
     localStorage.setItem('uracatan_name', playerName.trim());
 
+    let currentUser = user;
+    try {
+      currentUser = await ensureSignedInUser();
+    } catch (authErr) {
+      console.error(authErr);
+      setErrorMsg(`ログイン失敗（${authErr?.code || authErr?.message}）：Firebaseの匿名認証設定を確認してください。`);
+      setLoading(false);
+      return;
+    }
+
     const code = Math.random().toString(36).substring(2, 7).toUpperCase();
     const initialRoom = {
       roomId: code,
-      hostUid: user.uid,
+      hostUid: currentUser.uid,
       status: 'lobby',
       gameMode: 'hidden',
       roleMode: 'random',
       turnTimeLimit: 60,
       players: [
         {
-          uid: user.uid,
+          uid: currentUser.uid,
           name: playerName.trim(),
           colorIdx: 0,
           role: null,
@@ -1039,7 +1060,7 @@ export default function App() {
       setRoomId(code);
     } catch (e) {
       console.error(e);
-      setErrorMsg('ルーム作成に失敗しました。Firebase設定を確認してください。');
+      setErrorMsg(`ルーム作成失敗（${e?.code || e?.message || '通信エラー'}）`);
     } finally {
       setLoading(false);
     }
@@ -1055,10 +1076,19 @@ export default function App() {
       setErrorMsg('ルームID（合言葉）を入力してください。');
       return;
     }
-    if (!user) return;
     setLoading(true);
     setErrorMsg('');
     localStorage.setItem('uracatan_name', playerName.trim());
+
+    let currentUser = user;
+    try {
+      currentUser = await ensureSignedInUser();
+    } catch (authErr) {
+      console.error(authErr);
+      setErrorMsg(`ログイン失敗（${authErr?.code || authErr?.message}）`);
+      setLoading(false);
+      return;
+    }
 
     try {
       const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', code);
@@ -1069,7 +1099,7 @@ export default function App() {
         return;
       }
       const data = snap.data();
-      const existingIdx = data.players.findIndex((p) => p.uid === user.uid);
+      const existingIdx = data.players.findIndex((p) => p.uid === currentUser.uid);
       if (existingIdx >= 0) {
         setRoomId(code);
         setLoading(false);
@@ -1087,7 +1117,7 @@ export default function App() {
       }
 
       const newPlayer = {
-        uid: user.uid,
+        uid: currentUser.uid,
         name: playerName.trim(),
         colorIdx: data.players.length,
         role: null,
@@ -3125,11 +3155,11 @@ export default function App() {
 
             <button
               onClick={handleCreateRoom}
-              disabled={loading || !user}
+              disabled={loading}
               className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-base shadow-lg active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Sparkles className="w-5 h-5" />
-              新しいルームを作成する
+              {loading ? '通信中…' : '新しいルームを作成する'}
             </button>
 
             <div className="relative flex py-2 items-center">
@@ -3149,7 +3179,7 @@ export default function App() {
               />
               <button
                 onClick={handleJoinRoom}
-                disabled={loading || !user}
+                disabled={loading}
                 className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm shadow-md active:scale-[0.98] transition disabled:opacity-50"
               >
                 参加する
