@@ -49,7 +49,7 @@ import {
 // Firebase Initialization (Environment Safe)
 // ==========================================
 const defaultStandAloneConfig = {
-  apiKey: "AIzaSyC640NLPgVKkhrw9Q66f6J7qgehl2t1q8w",
+  apiKey: "AIzaSyC64ONLPgVKkhrw9Q66f6J7qgehl2t1Q8w",
   authDomain: "uracatan.firebaseapp.com",
   projectId: "uracatan",
   storageBucket: "uracatan.firebasestorage.app",
@@ -663,7 +663,6 @@ function calculatePlayerVP(playerIdx, roomState, includeHiddenVP = true) {
 }
 
 function calculateBankSupply(players) {
-  const maxPerResource = 19;
   const supply = { wood: 19, brick: 19, sheep: 19, wheat: 19, ore: 19 };
   (players || []).forEach((p) => {
     RESOURCES.forEach((r) => {
@@ -2230,39 +2229,6 @@ export default function App() {
     });
   };
 
-  const executeRoleResourceReward = async (chosenList, pIdx = myPlayerIdx) => {
-    const player = roomData.players[pIdx];
-    const count = roomData.roleRewardCount || 1;
-    const picks = (Array.isArray(chosenList) ? chosenList : [chosenList]).slice(0, count);
-    const newResources = { ...player.resources };
-    const gainedNames = [];
-    const tempSupply = { ...bankSupply };
-
-    picks.forEach((rKey) => {
-      if (rKey && (tempSupply[rKey] || 0) > 0) {
-        newResources[rKey] = (newResources[rKey] || 0) + 1;
-        tempSupply[rKey] -= 1;
-        gainedNames.push(RESOURCE_LABELS[rKey].name);
-      }
-    });
-
-    const updatedPlayers = roomData.players.map((p, idx) =>
-      idx === pIdx ? { ...p, resources: newResources } : p
-    );
-    const returnPhase = roomData.roleRewardReturnPhase || 'main';
-    await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
-      players: updatedPlayers,
-      phase: returnPhase,
-      roleRewardCount: 0,
-      roleRewardReturnPhase: 'main',
-      turnDeadline: getNextDeadline(),
-      logs: [
-        ...roomData.logs,
-        `✨ ${player.name} が役職ボーナスで銀行から ${gainedNames.join('・')}（計${gainedNames.length}枚）を獲得しました！`,
-      ],
-    });
-  };
-
   const handlePlayDevCard = async (cardType, pIdx = myPlayerIdx, extraParam = null) => {
     if (!roomData || roomData.playedDevThisTurn || cardType === 'vp') return;
     const isPreRoll = roomData.phase === 'roll';
@@ -2579,7 +2545,6 @@ export default function App() {
     if (!roomData?.pendingTrade) return;
     const { fromIdx, toIdx, give, want } = roomData.pendingTrade;
     const bot = roomData.players[toIdx];
-    const sender = roomData.players[fromIdx];
     const brain = loadCpuBrain();
     const { scarcity } = computeIslandScarcity(roomData.board);
     const canAfford = RESOURCES.every((r) => (bot.resources[r] || 0) >= (want[r] || 0));
@@ -3544,7 +3509,6 @@ export default function App() {
   // Screen 4: Main Game Board (100dvh Viewport)
   // ==========================================
   const board = roomData.board;
-  const isSetupPhase = roomData.phase === 'setup_settlement' || roomData.phase === 'setup_road';
   const mySettlementCount = board.vertices.filter((v) => v.owner === myPlayerIdx && v.building === 'settlement').length;
   const myCityCount = board.vertices.filter((v) => v.owner === myPlayerIdx && v.building === 'city').length;
   const remainingSettlements = Math.max(0, MAX_SETTLEMENTS_PER_PLAYER - mySettlementCount);
@@ -3573,7 +3537,7 @@ export default function App() {
             <button
               onClick={() => setShowDevSummaryModal(true)}
               className="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-[10px] sm:text-xs font-black flex items-center gap-1"
-              title="全プレイヤーの公開開発カード使用状況を確認"
+              title="資材と開発カードの内訳状況を確認"
             >
               <ScrollText className="w-3.5 h-3.5" />
               <span>内訳</span>
