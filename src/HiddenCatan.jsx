@@ -49,7 +49,7 @@ import {
 // Firebase Initialization (Environment Safe)
 // ==========================================
 const defaultStandAloneConfig = {
-  apiKey: "AIzaSyC640NLPgVKkhrw9Q66f6J7qgehl2t1Q8w",
+  apiKey: "AIzaSyC640NLPgVKkhrw9Q66f6J7qgehl2t1q8w",
   authDomain: "uracatan.firebaseapp.com",
   projectId: "uracatan",
   storageBucket: "uracatan.firebasestorage.app",
