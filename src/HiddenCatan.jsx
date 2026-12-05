@@ -326,7 +326,10 @@ function evaluateVertexStrategicValue(vertex, board, pIdx, existingVertices, sca
     });
   });
 
-  let pipScore = 0;
+  // Priority 1: Raw Total Probability Pips (最優先：盤上の確率ドットの合計値)
+  let rawTotalPips = 0;
+  // Priority 2: Island-wide Relative Resource Scarcity / Yield (第2優先：その島での資源の相対的な出やすさ・希少価値)
+  let scarcityAdjustedScore = 0;
   const localRes = [];
   let newResBonus = 0;
   let newNumberBonus = 0;
@@ -336,54 +339,106 @@ function evaluateVertexStrategicValue(vertex, board, pIdx, existingVertices, sca
     if (!h) return;
     const res = TERRAINS[h.terrain]?.res;
     const pips = getNumberPips(h.number);
-    if (res) {
+    if (res && pips > 0) {
+      rawTotalPips += pips;
       const scarcityMult = scarcityMap[res] || 1.0;
-      pipScore += pips * scarcityMult * brain.pipWeight;
+      scarcityAdjustedScore += pips * scarcityMult;
       localRes.push(res);
       if (!ownedResSet.has(res)) {
-        newResBonus += 3.2 * brain.diversityWeight;
+        newResBonus += 1.4 * brain.diversityWeight;
         ownedResSet.add(res);
       }
     }
     if (h.number && !ownedNumSet.has(h.number)) {
-      newNumberBonus += 0.9;
+      newNumberBonus += 0.45;
       ownedNumSet.add(h.number);
     }
   });
 
+  const isCityDevRole = role === 'knight' || role === 'fortuneteller';
+  const isRoadExpandRole = role === 'architect';
+  const isAlchemistRole = role === 'alchemist';
+
+  const existingNumCounts = {};
+  existingVertices.forEach((ev) => {
+    ev.hexIds.forEach((hId) => {
+      const h = board.hexes.find((x) => x.id === hId);
+      if (h && h.number) {
+        existingNumCounts[h.number] = (existingNumCounts[h.number] || 0) + 1;
+      }
+    });
+  });
+
+  let roleTargetResPips = 0;
+  let roleTargetResCount = 0;
+  let alchemistOverlapBonus = 0;
+  const localNumCounts = {};
+
+  vertex.hexIds.forEach((hId) => {
+    const h = board.hexes.find((x) => x.id === hId);
+    if (!h) return;
+    const res = TERRAINS[h.terrain]?.res;
+    const pips = getNumberPips(h.number);
+    if (!res || pips <= 0) return;
+
+    if (isCityDevRole && (res === 'ore' || res === 'wheat' || res === 'sheep')) {
+      roleTargetResPips += pips;
+      roleTargetResCount += 1;
+    } else if (isRoadExpandRole && (res === 'brick' || res === 'wood' || res === 'wheat' || res === 'sheep')) {
+      roleTargetResPips += pips;
+      roleTargetResCount += 1;
+    }
+
+    if (isAlchemistRole && h.number) {
+      localNumCounts[h.number] = (localNumCounts[h.number] || 0) + 1;
+      if ((existingNumCounts[h.number] || 0) > 0) {
+        alchemistOverlapBonus += 13.5 * existingNumCounts[h.number];
+      }
+      if (localNumCounts[h.number] >= 2) {
+        alchemistOverlapBonus += 13.5;
+      }
+    }
+  });
+
+  const priority1Score = isCityDevRole || isRoadExpandRole
+    ? rawTotalPips * 7.5 * brain.pipWeight + roleTargetResPips * 5.5 + roleTargetResCount * 4.5
+    : rawTotalPips * 11.5 * brain.pipWeight + alchemistOverlapBonus;
+  const priority2Score = scarcityAdjustedScore * 3.2;
+
   const combinedRes = new Set([...ownedResSet, ...localRes]);
-  let synergyScore = 0;
+  let synergyScore = newResBonus + newNumberBonus;
 
   if (combinedRes.has('wood') && combinedRes.has('brick')) {
-    synergyScore += 3.5 * brain.synergyWeight;
+    synergyScore += (isRoadExpandRole ? 4.5 : 2.2) * brain.synergyWeight;
   }
   if (combinedRes.has('ore') && combinedRes.has('wheat') && combinedRes.has('sheep')) {
-    synergyScore += 4.2 * brain.synergyWeight;
+    synergyScore += (isCityDevRole ? 5.2 : 2.6) * brain.synergyWeight;
+  }
+  if (isRoadExpandRole && combinedRes.has('brick') && combinedRes.has('wood') && combinedRes.has('wheat') && combinedRes.has('sheep')) {
+    synergyScore += 5.0 * brain.synergyWeight;
   }
   if (combinedRes.size >= 4) {
-    synergyScore += 4.5 * brain.diversityWeight;
+    synergyScore += 2.4 * brain.diversityWeight;
   }
   if (combinedRes.size === 5) {
-    synergyScore += 2.5 * brain.diversityWeight;
+    synergyScore += 1.5 * brain.diversityWeight;
   }
 
   let portBonus = 0;
   if (vertex.port) {
     if (vertex.port === '3:1') {
-      portBonus += 2.2;
+      portBonus += 1.2;
     } else if (combinedRes.has(vertex.port)) {
-      portBonus += 3.8;
+      portBonus += 2.2;
     } else {
-      portBonus += 1.0;
+      portBonus += 0.6;
     }
   }
 
   let roleBonus = 0;
-  if (role === 'saboteur' && localRes.includes('ore')) roleBonus += 2.5;
-  if (role === 'architect' && localRes.includes('wood') && localRes.includes('brick')) roleBonus += 2.5;
-  if (role === 'fortuneteller' && localRes.includes('ore') && localRes.includes('wheat')) roleBonus += 1.8;
+  if (role === 'saboteur' && localRes.includes('ore')) roleBonus += 1.4;
 
-  return pipScore + newResBonus + newNumberBonus + synergyScore + portBonus + roleBonus;
+  return priority1Score + priority2Score + synergyScore + portBonus + roleBonus;
 }
 
 // ==========================================
@@ -707,6 +762,7 @@ export default function App() {
   const [showSpyModal, setShowSpyModal] = useState(null);
   const [showDevSummaryModal, setShowDevSummaryModal] = useState(false);
   const [showLogsModal, setShowLogsModal] = useState(false);
+  const [selectedPortInfo, setSelectedPortInfo] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('uracatan_sound') !== 'off');
 
   // Board Zoom & Pan State (Mouse Wheel & Drag)
@@ -2646,7 +2702,7 @@ export default function App() {
               .map((fv) => evaluateVertexStrategicValue(fv, board, pIdx, simulatedExisting, scarcity, brain, bot.role))
               .sort((a, b) => b - a);
             const likelySecondBest = futureScores[Math.min(3, futureScores.length - 1)] || 0;
-            score += likelySecondBest * 0.45;
+            score += likelySecondBest * 0.25;
           } else {
             const combinedRes = new Set();
             [...myExisting, v].forEach((sv) => {
@@ -2655,7 +2711,7 @@ export default function App() {
                 if (r) combinedRes.add(r);
               });
             });
-            if (combinedRes.size < 4) score -= 5.0;
+            if (combinedRes.size < 4) score -= 4.5;
           }
           return { v, score };
         })
@@ -3634,7 +3690,7 @@ export default function App() {
       {/* Middle 2/4: Full-Width Scalable SVG Board  */}
       {/* ========================================== */}
       <main className="flex-1 w-full min-h-0 relative flex flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-[#1565C0] to-[#0D47A1] px-2 pt-1.5 pb-1 sm:px-4">
-        {/* Turn Status & Timer Bar (Dedicated Top Strip above the Board) */}
+        {/* Turn Status & Timer Bar */}
         <div className="w-full shrink-0 z-20 flex flex-col items-center gap-1 mb-0.5">
           <div className="bg-[#FDFBF7]/95 backdrop-blur-md border-2 border-amber-400 shadow-md rounded-2xl px-3 py-1 flex items-center justify-between gap-2 max-w-full">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -3782,11 +3838,15 @@ export default function App() {
               </filter>
             </defs>
 
-            {/* Ports */}
+            {/* Ports (Tappable for detailed explanation) */}
             {board.ports.map((port) => {
               const pLabel = port.type === '3:1' ? '3:1' : `2:1 ${RESOURCE_LABELS[port.type]?.icon || ''}`;
               return (
-                <g key={`port-${port.id}`}>
+                <g
+                  key={`port-${port.id}`}
+                  onClick={() => setSelectedPortInfo(port)}
+                  className="cursor-pointer"
+                >
                   <line x1={port.ex1} y1={port.ey1} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
                   <line x1={port.ex2} y1={port.ey2} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
                   <circle cx={port.x} cy={port.y} r="15" fill="#FFF8E1" stroke="#FFA000" strokeWidth="2" />
@@ -3800,6 +3860,7 @@ export default function App() {
                   >
                     {pLabel}
                   </text>
+                  <circle cx={port.x} cy={port.y} r="20" fill="transparent" />
                 </g>
               );
             })}
@@ -4235,6 +4296,99 @@ export default function App() {
       {/* ========================================== */}
       {/* Modals & Drawers                           */}
       {/* ========================================== */}
+
+      {/* Port Explanation Modal */}
+      {selectedPortInfo && (
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#FDFBF7] rounded-3xl max-w-sm w-full p-5 border-4 border-amber-500 shadow-2xl">
+            {(() => {
+              const isGeneral = selectedPortInfo.type === '3:1';
+              const resInfo = !isGeneral ? RESOURCE_LABELS[selectedPortInfo.type] : null;
+              const connectedOwners = new Set();
+              board.vertices.forEach((v) => {
+                if (
+                  v.owner !== null &&
+                  ((Math.hypot(v.x - selectedPortInfo.ex1, v.y - selectedPortInfo.ey1) < 2) ||
+                    (Math.hypot(v.x - selectedPortInfo.ex2, v.y - selectedPortInfo.ey2) < 2))
+                ) {
+                  connectedOwners.add(v.owner);
+                }
+              });
+              const ownerList = Array.from(connectedOwners);
+
+              return (
+                <>
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs font-black px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                      ⚓ 港（貿易ボーナス）の説明
+                    </span>
+                    <button
+                      onClick={() => setSelectedPortInfo(null)}
+                      className="p-1 rounded-full bg-stone-200 hover:bg-stone-300"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <div className="text-center mb-3">
+                    <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-amber-100 border-4 border-amber-500 text-2xl font-black text-stone-900 shadow-inner mb-2">
+                      {isGeneral ? '3:1' : `2:1 ${resInfo?.icon}`}
+                    </div>
+                    <h3 className="text-xl font-black text-stone-900">
+                      {isGeneral ? '一般港（3：1 貿易）' : `${resInfo?.name}の専門港（2：1 貿易）`}
+                    </h3>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs mb-4">
+                    <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-stone-800 leading-relaxed">
+                      <span className="font-black text-amber-950 block mb-1">📜 効果と使い方</span>
+                      {isGeneral ? (
+                        <p>
+                          この港と点線でつながっている<strong>2つの頂点のどちらか</strong>に自分の開拓地または都市を建てると、通常の「4：1貿易」が<strong>「同じ資源 3枚 → 好きな資源 1枚」</strong>に割引されます！
+                        </p>
+                      ) : (
+                        <p>
+                          この港と点線でつながっている<strong>2つの頂点のどちらか</strong>に自分の開拓地または都市を建てると、<strong>「{resInfo?.icon}{resInfo?.name} 2枚 → 好きな資源 1枚」</strong>の超お得レートで銀行と交換できるようになります！
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="p-2.5 rounded-2xl bg-white border border-stone-200 flex items-center justify-between">
+                      <span className="font-bold text-stone-600">現在の港の利用者</span>
+                      {ownerList.length > 0 ? (
+                        <div className="flex items-center gap-1.5">
+                          {ownerList.map((oIdx) => {
+                            const ownerP = roomData.players[oIdx];
+                            const col = PLAYER_COLORS[ownerP?.colorIdx ?? oIdx];
+                            return (
+                              <span
+                                key={oIdx}
+                                className="px-2 py-0.5 rounded-full text-white font-black text-[11px] flex items-center gap-1"
+                                style={{ backgroundColor: col?.hex }}
+                              >
+                                {ownerP?.name}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <span className="font-black text-stone-400">未所有（誰でも建設可能）</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setSelectedPortInfo(null)}
+                    className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-black text-sm shadow"
+                  >
+                    閉じる
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       {/* Alchemist Special Roll Bar */}
       {isMyTurn &&
