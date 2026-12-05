@@ -410,21 +410,16 @@ function generateBoard() {
     'desert',
   ].sort(() => Math.random() - 0.5);
 
-  const numberPool = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12]
-    .sort(() => Math.random() - 0.5);
+  const numberPool = [2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12];
 
-  let numIdx = 0;
   let robberHexId = 0;
 
   const hexes = axialCoords.map((coord, idx) => {
     const terrain = terrainPool[idx];
     const x = HEX_SIZE * (SQRT3 * coord.q + (SQRT3 / 2) * coord.r);
     const y = HEX_SIZE * ((3 / 2) * coord.r);
-    let number = null;
     if (terrain === 'desert') {
       robberHexId = idx;
-    } else {
-      number = numberPool[numIdx++];
     }
     return {
       id: idx,
@@ -433,7 +428,7 @@ function generateBoard() {
       x: Math.round(x * 10) / 10,
       y: Math.round(y * 10) / 10,
       terrain,
-      number,
+      number: null,
     };
   });
 
@@ -500,6 +495,40 @@ function generateBoard() {
       const vB = cornerIds[(i + 1) % 6];
       getOrCreateEdge(vA, vB);
     }
+  });
+
+  // Assign numbers ensuring no vertex (up to 3 adjacent hexes) exceeds 13 total pips
+  const nonDesertHexes = hexes.filter((h) => h.terrain !== 'desert');
+  let bestAssignment = [...numberPool].sort(() => Math.random() - 0.5);
+  let bestMaxPips = 999;
+
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const candidate = [...numberPool].sort(() => Math.random() - 0.5);
+    nonDesertHexes.forEach((h, i) => {
+      h.number = candidate[i];
+    });
+
+    let maxVertexPips = 0;
+    for (const v of vertices) {
+      let sumPips = 0;
+      for (const hId of v.hexIds) {
+        sumPips += getNumberPips(hexes[hId].number);
+      }
+      if (sumPips > maxVertexPips) maxVertexPips = sumPips;
+    }
+
+    if (maxVertexPips < bestMaxPips) {
+      bestMaxPips = maxVertexPips;
+      bestAssignment = [...candidate];
+    }
+    if (maxVertexPips <= 13) {
+      bestAssignment = [...candidate];
+      break;
+    }
+  }
+
+  nonDesertHexes.forEach((h, i) => {
+    h.number = bestAssignment[i];
   });
 
   const coastalEdges = edges.filter((e) => {
@@ -674,9 +703,18 @@ export default function App() {
   const [showBuildDrawer, setShowBuildDrawer] = useState(false);
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showDevModal, setShowDevModal] = useState(false);
+  const [showPlayerScoreModal, setShowPlayerScoreModal] = useState(null);
   const [showSpyModal, setShowSpyModal] = useState(null);
   const [showDevSummaryModal, setShowDevSummaryModal] = useState(false);
+  const [showLogsModal, setShowLogsModal] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('uracatan_sound') !== 'off');
+
+  // Board Zoom & Pan State (Mouse Wheel & Drag)
+  const [boardZoom, setBoardZoom] = useState(1);
+  const [boardPan, setBoardPan] = useState({ x: 0, y: 0 });
+  const isPanningRef = useRef(false);
+  const didPanDragRef = useRef(false);
+  const panStartRef = useRef({ x: 0, y: 0 });
 
   // Trade Form State
   const [tradeTab, setTradeTab] = useState('bank');
@@ -701,6 +739,7 @@ export default function App() {
   const lastPlayedSecondRef = useRef(null);
   const lastTurnKeyRef = useRef(null);
   const recordedWinRoomRef = useRef(null);
+  const lastDiscardActiveRef = useRef(false);
 
   // Auth init
   useEffect(() => {
@@ -790,6 +829,18 @@ export default function App() {
     }
   }, [roomData?.currentTurn, roomData?.phase, roomData?.status, myPlayerIdx, soundEnabled]);
 
+  useEffect(() => {
+    const isDiscardNow =
+      roomData?.phase === 'discard' &&
+      myPlayerIdx >= 0 &&
+      (roomData?.pendingDiscards || []).includes(myPlayerIdx);
+
+    if (isDiscardNow && !lastDiscardActiveRef.current) {
+      setDiscardSelection({ wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 });
+    }
+    lastDiscardActiveRef.current = isDiscardNow;
+  }, [roomData?.phase, roomData?.pendingDiscards, myPlayerIdx]);
+
   // Turn Countdown & Auto-Timeout Watchdog
   useEffect(() => {
     if (!roomData || roomData.status !== 'playing' || !roomData.turnDeadline) return;
@@ -856,6 +907,18 @@ export default function App() {
       return () => clearTimeout(timer);
     }
 
+    if (roomData.phase === 'discard') {
+      const botToDiscard = (roomData.pendingDiscards || []).find((idx) => roomData.players[idx]?.isBot);
+      if (botToDiscard !== undefined) {
+        setBotStatusText(`${roomData.players[botToDiscard].name} が手札破棄を選択中…`);
+        const timer = setTimeout(() => {
+          executeBotStep();
+        }, 550);
+        return () => clearTimeout(timer);
+      }
+      return;
+    }
+
     const activeP = roomData.players[roomData.currentTurn];
     if (!activeP?.isBot) {
       setBotStatusText('');
@@ -907,27 +970,47 @@ export default function App() {
   // ==========================================
   // Lobby & Setup Actions
   // ==========================================
+  const ensureSignedInUser = async () => {
+    if (user) return user;
+    if (auth.currentUser) {
+      setUser(auth.currentUser);
+      return auth.currentUser;
+    }
+    const cred = await signInAnonymously(auth);
+    setUser(cred.user);
+    return cred.user;
+  };
+
   const handleCreateRoom = async () => {
     if (!playerName.trim()) {
       setErrorMsg('プレイヤー名を入力してください。');
       return;
     }
-    if (!user) return;
     setLoading(true);
     setErrorMsg('');
     localStorage.setItem('uracatan_name', playerName.trim());
 
+    let currentUser = user;
+    try {
+      currentUser = await ensureSignedInUser();
+    } catch (authErr) {
+      console.error(authErr);
+      setErrorMsg(`ログイン失敗（${authErr?.code || authErr?.message}）：Firebaseの匿名認証設定を確認してください。`);
+      setLoading(false);
+      return;
+    }
+
     const code = Math.random().toString(36).substring(2, 7).toUpperCase();
     const initialRoom = {
       roomId: code,
-      hostUid: user.uid,
+      hostUid: currentUser.uid,
       status: 'lobby',
       gameMode: 'hidden',
       roleMode: 'random',
       turnTimeLimit: 60,
       players: [
         {
-          uid: user.uid,
+          uid: currentUser.uid,
           name: playerName.trim(),
           colorIdx: 0,
           role: null,
@@ -976,7 +1059,7 @@ export default function App() {
       setRoomId(code);
     } catch (e) {
       console.error(e);
-      setErrorMsg('ルーム作成に失敗しました。再度お試しください。');
+      setErrorMsg(`ルーム作成失敗（${e?.code || e?.message || '通信エラー'}）`);
     } finally {
       setLoading(false);
     }
@@ -992,10 +1075,19 @@ export default function App() {
       setErrorMsg('ルームID（合言葉）を入力してください。');
       return;
     }
-    if (!user) return;
     setLoading(true);
     setErrorMsg('');
     localStorage.setItem('uracatan_name', playerName.trim());
+
+    let currentUser = user;
+    try {
+      currentUser = await ensureSignedInUser();
+    } catch (authErr) {
+      console.error(authErr);
+      setErrorMsg(`ログイン失敗（${authErr?.code || authErr?.message}）`);
+      setLoading(false);
+      return;
+    }
 
     try {
       const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', code);
@@ -1006,7 +1098,7 @@ export default function App() {
         return;
       }
       const data = snap.data();
-      const existingIdx = data.players.findIndex((p) => p.uid === user.uid);
+      const existingIdx = data.players.findIndex((p) => p.uid === currentUser.uid);
       if (existingIdx >= 0) {
         setRoomId(code);
         setLoading(false);
@@ -1024,7 +1116,7 @@ export default function App() {
       }
 
       const newPlayer = {
-        uid: user.uid,
+        uid: currentUser.uid,
         name: playerName.trim(),
         colorIdx: data.players.length,
         role: null,
@@ -1297,7 +1389,7 @@ export default function App() {
     const { scarcity } = computeIslandScarcity(roomData.board);
     const nextPicks = { ...(roomData.draftRoundPicks || {}) };
 
-    undecidedBots.forEach(({ p, idx }) => {
+    undecidedBots.forEach(({ idx }) => {
       const ranked = [...availableRoles].sort((a, b) => {
         let sA = Math.random() * 1.4;
         let sB = Math.random() * 1.4;
@@ -2657,6 +2749,7 @@ export default function App() {
       const newLogs = [...roomData.logs];
       (roomData.pendingDiscards || []).forEach((targetIdx) => {
         const targetP = updatedPlayers[targetIdx];
+        if (!targetP.isBot) return;
         const total = RESOURCES.reduce((sum, r) => sum + (targetP.resources[r] || 0), 0);
         const burstLimit = !isNormalMode && targetP.role === 'saboteur' ? 9 : 8;
         const needDiscard =
@@ -2675,10 +2768,11 @@ export default function App() {
         newLogs.push(`🤖 ${targetP.name} が手札から ${needDiscard}枚 を破棄しました。`);
       });
 
+      const stillWaitingHuman = (roomData.pendingDiscards || []).filter((idx) => !updatedPlayers[idx]?.isBot);
       await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'catan_rooms', roomId), {
         players: updatedPlayers,
-        pendingDiscards: [],
-        phase: 'robber_move',
+        pendingDiscards: stillWaitingHuman,
+        phase: stillWaitingHuman.length === 0 ? 'robber_move' : 'discard',
         turnDeadline: getNextDeadline(),
         logs: newLogs,
       });
@@ -3026,11 +3120,11 @@ export default function App() {
 
             <button
               onClick={handleCreateRoom}
-              disabled={loading || !user}
+              disabled={loading}
               className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-base shadow-lg active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Sparkles className="w-5 h-5" />
-              新しいルームを作成する
+              {loading ? '通信中…' : '新しいルームを作成する'}
             </button>
 
             <div className="relative flex py-2 items-center">
@@ -3050,7 +3144,7 @@ export default function App() {
               />
               <button
                 onClick={handleJoinRoom}
-                disabled={loading || !user}
+                disabled={loading}
                 className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm shadow-md active:scale-[0.98] transition disabled:opacity-50"
               >
                 参加する
@@ -3443,7 +3537,7 @@ export default function App() {
             <button
               onClick={() => setShowDevSummaryModal(true)}
               className="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-[10px] sm:text-xs font-black flex items-center gap-1"
-              title="全プレイヤーの公開開発カード使用状況を確認"
+              title="全体の資材流通数および開発カード割合を確認"
             >
               <ScrollText className="w-3.5 h-3.5" />
               <span>内訳</span>
@@ -3487,12 +3581,12 @@ export default function App() {
             return (
               <div
                 key={p.uid}
-                onClick={() => canSpy && setShowSpyModal(idx)}
-                className={`rounded-xl px-2 py-1.5 border-2 transition relative ${
+                onClick={() => setShowPlayerScoreModal(idx)}
+                className={`rounded-xl px-2 py-1.5 border-2 transition relative cursor-pointer hover:border-amber-400 active:scale-[0.98] ${
                   isActive
                     ? 'bg-amber-50 border-amber-500 shadow-sm ring-2 ring-amber-300'
                     : 'bg-white border-stone-200'
-                } ${canSpy ? 'cursor-pointer hover:border-purple-400' : ''}`}
+                }`}
               >
                 <div className="flex items-center justify-between gap-1 mb-0.5">
                   <span
@@ -3525,7 +3619,7 @@ export default function App() {
                   {roomData.longestRoadOwner === idx && <span title="街道王 (+2VP)">👑</span>}
                   {roomData.largestArmyOwner === idx && <span title="騎士王 (+2VP)">🛡️</span>}
                   {canSpy && (
-                    <span className="text-purple-600" title="占い師：タップで開発カード透視">
+                    <span className="text-purple-600" title="占い師：開発カード透視">
                       <Eye className="w-3 h-3 inline" />
                     </span>
                   )}
@@ -3539,10 +3633,10 @@ export default function App() {
       {/* ========================================== */}
       {/* Middle 2/4: Full-Width Scalable SVG Board  */}
       {/* ========================================== */}
-      <main className="flex-1 w-full min-h-0 relative flex items-center justify-center overflow-hidden bg-gradient-to-b from-[#1565C0] to-[#0D47A1] p-1 sm:p-3">
-        {/* Turn Status & Timer Floating Banner */}
-        <div className="absolute top-2 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 w-[94%] max-w-md pointer-events-none">
-          <div className="bg-[#FDFBF7]/95 backdrop-blur-md border-2 border-amber-400 shadow-lg rounded-2xl px-3 py-1.5 flex items-center justify-between gap-2 w-full">
+      <main className="flex-1 w-full min-h-0 relative flex flex-col items-center justify-between overflow-hidden bg-gradient-to-b from-[#1565C0] to-[#0D47A1] px-2 pt-1.5 pb-1 sm:px-4">
+        {/* Turn Status & Timer Bar (Dedicated Top Strip above the Board) */}
+        <div className="w-full shrink-0 z-20 flex flex-col items-center gap-1 mb-0.5">
+          <div className="bg-[#FDFBF7]/95 backdrop-blur-md border-2 border-amber-400 shadow-md rounded-2xl px-3 py-1 flex items-center justify-between gap-2 max-w-full">
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 className="w-3 h-3 rounded-full shrink-0"
@@ -3586,7 +3680,7 @@ export default function App() {
           </div>
 
           {activePlayer?.isBot && roomData.status === 'playing' && (
-            <div className="bg-indigo-950/90 text-indigo-100 border border-indigo-400/60 shadow-lg rounded-full px-3 py-1 flex items-center gap-2 text-[11px] font-bold pointer-events-auto">
+            <div className="bg-indigo-950/90 text-indigo-100 border border-indigo-400/60 shadow-md rounded-full px-3 py-0.5 flex items-center gap-2 text-[11px] font-bold">
               <Bot className="w-3.5 h-3.5 text-amber-300 animate-bounce shrink-0" />
               <span>{botStatusText || 'CPU思考中…'}</span>
               {botElapsedSec >= 3 && roomData.hostUid === user?.uid && (
@@ -3603,7 +3697,7 @@ export default function App() {
 
         {/* Dice Roll Result Toast */}
         {diceToast && (
-          <div className="absolute top-14 z-20 bg-stone-900/95 text-white px-4 py-2 rounded-2xl border-2 border-amber-400 shadow-2xl flex items-center gap-3 animate-bounce pointer-events-none">
+          <div className="absolute top-12 z-30 bg-stone-900/95 text-white px-4 py-2 rounded-2xl border-2 border-amber-400 shadow-2xl flex items-center gap-3 animate-bounce pointer-events-none">
             <span className="text-2xl font-black text-amber-400">{diceToast.sum}</span>
             <div className="text-xs">
               <div className="font-bold">{diceToast.rollerName} の出目</div>
@@ -3613,324 +3707,403 @@ export default function App() {
         )}
 
         {/* Interactive SVG Catan Island */}
-        <svg
-          viewBox="-275 -245 550 490"
-          preserveAspectRatio="xMidYMid meet"
-          className="w-full h-full max-w-[640px] max-h-[560px] touch-manipulation"
-        >
-          <defs>
-            <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="2" stdDeviation="2" floodOpacity="0.4" />
-            </filter>
-          </defs>
-
-          {/* Ports */}
-          {board.ports.map((port) => {
-            const pLabel = port.type === '3:1' ? '3:1' : `2:1 ${RESOURCE_LABELS[port.type]?.icon || ''}`;
-            return (
-              <g key={`port-${port.id}`}>
-                <line x1={port.ex1} y1={port.ey1} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
-                <line x1={port.ex2} y1={port.ey2} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
-                <circle cx={port.x} cy={port.y} r="15" fill="#FFF8E1" stroke="#FFA000" strokeWidth="2" />
-                <text
-                  x={port.x}
-                  y={port.y + 3.5}
-                  textAnchor="middle"
-                  fontSize="8.5"
-                  fontWeight="900"
-                  fill="#5D4037"
-                >
-                  {pLabel}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* 19 Hex Tiles */}
-          {board.hexes.map((hex) => {
-            const t = TERRAINS[hex.terrain];
-            const points = [];
-            for (let i = 0; i < 6; i++) {
-              const rad = (Math.PI / 180) * (60 * i - 30);
-              points.push(`${hex.x + HEX_SIZE * Math.cos(rad)},${hex.y + HEX_SIZE * Math.sin(rad)}`);
+        <div
+          onWheel={(e) => {
+            e.preventDefault();
+            const delta = e.deltaY < 0 ? 0.18 : -0.18;
+            setBoardZoom((prev) => {
+              const next = Math.min(2.6, Math.max(1, Math.round((prev + delta) * 100) / 100));
+              if (next === 1) {
+                setBoardPan({ x: 0, y: 0 });
+              }
+              return next;
+            });
+          }}
+          onMouseDown={(e) => {
+            if (boardZoom <= 1) return;
+            isPanningRef.current = true;
+            didPanDragRef.current = false;
+            panStartRef.current = { x: e.clientX - boardPan.x, y: e.clientY - boardPan.y };
+          }}
+          onMouseMove={(e) => {
+            if (!isPanningRef.current) return;
+            const nextX = e.clientX - panStartRef.current.x;
+            const nextY = e.clientY - panStartRef.current.y;
+            if (Math.hypot(nextX - boardPan.x, nextY - boardPan.y) > 4) {
+              didPanDragRef.current = true;
             }
-            const isRobberHere = board.robberHexId === hex.id;
-            const isRobberTargetable = isMyTurn && roomData.phase === 'robber_move' && !isRobberHere;
-            const isRobberPreviewed =
-              isRobberTargetable && previewTarget?.type === 'robber_move' && previewTarget?.id === hex.id;
-            const isHighProb = hex.number === 6 || hex.number === 8;
+            const maxOffset = (boardZoom - 1) * 220;
+            setBoardPan({
+              x: Math.max(-maxOffset, Math.min(maxOffset, nextX)),
+              y: Math.max(-maxOffset, Math.min(maxOffset, nextY)),
+            });
+          }}
+          onMouseUp={() => {
+            isPanningRef.current = false;
+          }}
+          onMouseLeave={() => {
+            isPanningRef.current = false;
+          }}
+          onClickCapture={(e) => {
+            if (didPanDragRef.current) {
+              e.stopPropagation();
+              didPanDragRef.current = false;
+            }
+          }}
+          className={`flex-1 w-full min-h-0 flex items-center justify-center relative overflow-hidden ${
+            boardZoom > 1 ? 'cursor-grab active:cursor-grabbing' : ''
+          }`}
+        >
+          {boardZoom > 1 && (
+            <button
+              onClick={() => {
+                setBoardZoom(1);
+                setBoardPan({ x: 0, y: 0 });
+              }}
+              className="absolute bottom-2 right-2 z-20 px-2.5 py-1 rounded-full bg-stone-900/90 hover:bg-stone-800 text-amber-300 border border-amber-400/70 text-[11px] font-black shadow-lg flex items-center gap-1"
+              title="ズームを元のサイズに戻す"
+            >
+              <span>🔍 {Math.round(boardZoom * 100)}%</span>
+              <span className="text-white/80 text-[10px]">(リセット)</span>
+            </button>
+          )}
+          <svg
+            viewBox="-280 -248 560 496"
+            preserveAspectRatio="xMidYMid meet"
+            style={{
+              transform: `translate(${boardPan.x}px, ${boardPan.y}px) scale(${boardZoom})`,
+              transformOrigin: 'center center',
+            }}
+            className="w-[95%] h-[96%] max-w-[580px] max-h-[500px] touch-manipulation transition-transform duration-75 ease-out"
+          >
+            <defs>
+              <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+                <feDropShadow dx="0" dy="2" stdDeviation="2" floodOpacity="0.4" />
+              </filter>
+            </defs>
 
-            return (
-              <g
-                key={`hex-${hex.id}`}
-                onClick={() => {
-                  if (isRobberTargetable) {
-                    if (previewTarget?.type === 'robber_move' && previewTarget?.id === hex.id) {
-                      executeMoveRobber(hex.id);
-                    } else {
-                      setPreviewTarget({ type: 'robber_move', id: hex.id });
+            {/* Ports */}
+            {board.ports.map((port) => {
+              const pLabel = port.type === '3:1' ? '3:1' : `2:1 ${RESOURCE_LABELS[port.type]?.icon || ''}`;
+              return (
+                <g key={`port-${port.id}`}>
+                  <line x1={port.ex1} y1={port.ey1} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
+                  <line x1={port.ex2} y1={port.ey2} x2={port.x} y2={port.y} stroke="#FFE082" strokeWidth="2.5" strokeDasharray="3,3" />
+                  <circle cx={port.x} cy={port.y} r="15" fill="#FFF8E1" stroke="#FFA000" strokeWidth="2" />
+                  <text
+                    x={port.x}
+                    y={port.y + 3.5}
+                    textAnchor="middle"
+                    fontSize="8.5"
+                    fontWeight="900"
+                    fill="#5D4037"
+                  >
+                    {pLabel}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* 19 Hex Tiles */}
+            {board.hexes.map((hex) => {
+              const t = TERRAINS[hex.terrain];
+              const points = [];
+              for (let i = 0; i < 6; i++) {
+                const rad = (Math.PI / 180) * (60 * i - 30);
+                points.push(`${hex.x + HEX_SIZE * Math.cos(rad)},${hex.y + HEX_SIZE * Math.sin(rad)}`);
+              }
+              const isRobberHere = board.robberHexId === hex.id;
+              const isRobberTargetable = isMyTurn && roomData.phase === 'robber_move' && !isRobberHere;
+              const isRobberPreviewed =
+                isRobberTargetable && previewTarget?.type === 'robber_move' && previewTarget?.id === hex.id;
+              const isHighProb = hex.number === 6 || hex.number === 8;
+
+              return (
+                <g
+                  key={`hex-${hex.id}`}
+                  onClick={() => {
+                    if (isRobberTargetable) {
+                      if (previewTarget?.type === 'robber_move' && previewTarget?.id === hex.id) {
+                        executeMoveRobber(hex.id);
+                      } else {
+                        setPreviewTarget({ type: 'robber_move', id: hex.id });
+                      }
                     }
-                  }
-                }}
-                className={isRobberTargetable ? 'cursor-pointer' : ''}
-              >
-                <polygon
-                  points={points.join(' ')}
-                  fill={t.fill}
-                  stroke={isRobberPreviewed ? '#00E676' : isRobberTargetable ? '#FFEB3B' : '#FFF8E1'}
-                  strokeWidth={isRobberPreviewed ? 5 : isRobberTargetable ? 3.5 : 2.5}
-                />
-                {isRobberPreviewed && (
+                  }}
+                  className={isRobberTargetable ? 'cursor-pointer' : ''}
+                >
                   <polygon
                     points={points.join(' ')}
-                    fill="#00E676"
-                    fillOpacity="0.24"
-                    pointerEvents="none"
+                    fill={t.fill}
+                    stroke={isRobberPreviewed ? '#00E676' : isRobberTargetable ? '#FFEB3B' : '#FFF8E1'}
+                    strokeWidth={isRobberPreviewed ? 5 : isRobberTargetable ? 3.5 : 2.5}
                   />
-                )}
-                <text
-                  x={hex.x}
-                  y={hex.y - 20}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="bold"
-                  fill="rgba(255,255,255,0.9)"
-                >
-                  {t.name}
-                </text>
-
-                {hex.number && (
-                  <g>
-                    <circle
-                      cx={hex.x}
-                      cy={hex.y + 4}
-                      r="16"
-                      fill="#FDFBF7"
-                      stroke={isHighProb ? '#D32F2F' : '#8D6E63'}
-                      strokeWidth={isHighProb ? 2.5 : 1.5}
+                  {isRobberPreviewed && (
+                    <polygon
+                      points={points.join(' ')}
+                      fill="#00E676"
+                      fillOpacity="0.24"
+                      pointerEvents="none"
                     />
-                    <text
-                      x={hex.x}
-                      y={hex.y + 9}
-                      textAnchor="middle"
-                      fontSize="14"
-                      fontWeight="900"
-                      fill={isHighProb ? '#D32F2F' : '#212121'}
-                    >
-                      {hex.number}
-                    </text>
-                  </g>
-                )}
+                  )}
+                  <text
+                    x={hex.x}
+                    y={hex.y - 20}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="bold"
+                    fill="rgba(255,255,255,0.9)"
+                  >
+                    {t.name}
+                  </text>
 
-                {isRobberHere && (
-                  <g filter="url(#shadow)">
-                    <circle cx={hex.x} cy={hex.y + 4} r="17" fill="#212121" stroke="#FF5252" strokeWidth="2.5" />
-                    <text x={hex.x} y={hex.y + 10} textAnchor="middle" fontSize="16">
-                      🦹
-                    </text>
-                  </g>
-                )}
+                  {hex.number && (
+                    <g>
+                      <circle
+                        cx={hex.x}
+                        cy={hex.y + 4}
+                        r="16.5"
+                        fill="#FDFBF7"
+                        stroke={isHighProb ? '#D32F2F' : '#8D6E63'}
+                        strokeWidth={isHighProb ? 2.5 : 1.5}
+                      />
+                      <text
+                        x={hex.x}
+                        y={hex.y + 6.5}
+                        textAnchor="middle"
+                        fontSize="13.5"
+                        fontWeight="900"
+                        fill={isHighProb ? '#D32F2F' : '#212121'}
+                      >
+                        {hex.number}
+                      </text>
+                      {(() => {
+                        const pips = getNumberPips(hex.number);
+                        const dotSpacing = 3.4;
+                        const startX = hex.x - ((pips - 1) * dotSpacing) / 2;
+                        return Array.from({ length: pips }).map((_, dotIdx) => (
+                          <circle
+                            key={`pip-${hex.id}-${dotIdx}`}
+                            cx={startX + dotIdx * dotSpacing}
+                            cy={hex.y + 13}
+                            r="1.25"
+                            fill={isHighProb ? '#D32F2F' : '#5D4037'}
+                          />
+                        ));
+                      })()}
+                    </g>
+                  )}
 
-                {isRobberPreviewed && (
-                  <g pointerEvents="none">
-                    <circle cx={hex.x} cy={hex.y + 4} r="18" fill="#1B5E20" fillOpacity="0.92" stroke="#00E676" strokeWidth="2.5" strokeDasharray="3,2" />
-                    <text x={hex.x} y={hex.y + 9} textAnchor="middle" fontSize="14">
-                      🦹?
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
+                  {isRobberHere && (
+                    <g filter="url(#shadow)">
+                      <circle cx={hex.x} cy={hex.y + 4} r="17" fill="#212121" stroke="#FF5252" strokeWidth="2.5" />
+                      <text x={hex.x} y={hex.y + 10} textAnchor="middle" fontSize="16">
+                        🦹
+                      </text>
+                    </g>
+                  )}
 
-          {/* 72 Edges (Roads) */}
-          {board.edges.map((edge) => {
-            const vStart = board.vertices[edge.v1] || { x: edge.x1, y: edge.y1 };
-            const vEnd = board.vertices[edge.v2] || { x: edge.x2, y: edge.y2 };
-            const hasOwner = typeof edge.owner === 'number' && edge.owner >= 0;
-            const isRoadPhase =
-              isMyTurn &&
-              (roomData.phase === 'setup_road' ||
-                roomData.phase === 'free_roads' ||
-                (roomData.phase === 'main' && buildMode === 'road'));
+                  {isRobberPreviewed && (
+                    <g pointerEvents="none">
+                      <circle cx={hex.x} cy={hex.y + 4} r="18" fill="#1B5E20" fillOpacity="0.92" stroke="#00E676" strokeWidth="2.5" strokeDasharray="3,2" />
+                      <text x={hex.x} y={hex.y + 9} textAnchor="middle" fontSize="14">
+                        🦹?
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
 
-            const isValid =
-              isRoadPhase &&
-              canBuildRoadAt(edge, myPlayerIdx, roomData.phase === 'setup_road' ? roomData.lastSetupVertexId : null);
-            const isPreview = previewTarget?.type === 'road' && previewTarget?.id === edge.id;
+            {/* 72 Edges (Roads) */}
+            {board.edges.map((edge) => {
+              const vStart = board.vertices[edge.v1] || { x: edge.x1, y: edge.y1 };
+              const vEnd = board.vertices[edge.v2] || { x: edge.x2, y: edge.y2 };
+              const hasOwner = typeof edge.owner === 'number' && edge.owner >= 0;
+              const isRoadPhase =
+                isMyTurn &&
+                (roomData.phase === 'setup_road' ||
+                  roomData.phase === 'free_roads' ||
+                  (roomData.phase === 'main' && buildMode === 'road'));
 
-            if (!hasOwner && !isValid) return null;
+              const isValid =
+                isRoadPhase &&
+                canBuildRoadAt(edge, myPlayerIdx, roomData.phase === 'setup_road' ? roomData.lastSetupVertexId : null);
+              const isPreview = previewTarget?.type === 'road' && previewTarget?.id === edge.id;
 
-            const ownerPlayer = hasOwner ? roomData.players[edge.owner] : null;
-            const ownerCol = ownerPlayer ? PLAYER_COLORS[ownerPlayer.colorIdx] : null;
-            return (
-              <g
-                key={`edge-${edge.id}`}
-                onClick={() => {
-                  if (!isValid) return;
-                  if (isPreview) {
-                    executeBuildRoad(edge.id, roomData.phase === 'setup_road', roomData.phase === 'free_roads');
-                  } else {
-                    setPreviewTarget({ type: 'road', id: edge.id });
-                  }
-                }}
-                className={isValid ? 'cursor-pointer' : ''}
-              >
-                {hasOwner && ownerCol ? (
-                  <g>
-                    <line
-                      x1={vStart.x}
-                      y1={vStart.y}
-                      x2={vEnd.x}
-                      y2={vEnd.y}
-                      stroke="#111827"
-                      strokeWidth="12"
-                      strokeLinecap="round"
-                    />
-                    <line
-                      x1={vStart.x}
-                      y1={vStart.y}
-                      x2={vEnd.x}
-                      y2={vEnd.y}
-                      stroke="#FFFFFF"
-                      strokeWidth="9.2"
-                      strokeLinecap="round"
-                    />
-                    <line
-                      x1={vStart.x}
-                      y1={vStart.y}
-                      x2={vEnd.x}
-                      y2={vEnd.y}
-                      stroke={ownerCol.hex}
-                      strokeWidth="6.5"
-                      strokeLinecap="round"
-                    />
-                  </g>
-                ) : (
-                  <g>
-                    <line
-                      x1={vStart.x}
-                      y1={vStart.y}
-                      x2={vEnd.x}
-                      y2={vEnd.y}
-                      stroke={isPreview ? '#00E676' : 'rgba(255, 235, 59, 0.85)'}
-                      strokeWidth={isPreview ? '10' : '7'}
-                      strokeLinecap="round"
-                      strokeDasharray={isPreview ? 'none' : '4,4'}
-                    />
-                    <line
-                      x1={vStart.x}
-                      y1={vStart.y}
-                      x2={vEnd.x}
-                      y2={vEnd.y}
-                      stroke="transparent"
-                      strokeWidth="22"
-                    />
-                  </g>
-                )}
-              </g>
-            );
-          })}
+              if (!hasOwner && !isValid) return null;
 
-          {/* 54 Vertices (Settlements & Cities) */}
-          {board.vertices.map((v) => {
-            const isSettlePhase =
-              isMyTurn &&
-              (roomData.phase === 'setup_settlement' || (roomData.phase === 'main' && buildMode === 'settlement'));
-            const isCityPhase = isMyTurn && roomData.phase === 'main' && buildMode === 'city';
-
-            const validSettle = isSettlePhase && canBuildSettlementAt(v, myPlayerIdx, roomData.phase === 'setup_settlement');
-            const validCity = isCityPhase && canUpgradeCityAt(v, myPlayerIdx);
-            const isValid = validSettle || validCity;
-            const isPreview =
-              (previewTarget?.type === 'settlement' || previewTarget?.type === 'city') && previewTarget?.id === v.id;
-
-            if (v.owner === null && !isValid) return null;
-
-            const ownerCol = v.owner !== null ? PLAYER_COLORS[roomData.players[v.owner]?.colorIdx] : null;
-
-            return (
-              <g
-                key={`vertex-${v.id}`}
-                onClick={() => {
-                  if (!isValid) return;
-                  const tType = validCity ? 'city' : 'settlement';
-                  if (isPreview) {
-                    if (validCity) {
-                      executeUpgradeCity(v.id);
+              const ownerPlayer = hasOwner ? roomData.players[edge.owner] : null;
+              const ownerCol = ownerPlayer ? PLAYER_COLORS[ownerPlayer.colorIdx] : null;
+              return (
+                <g
+                  key={`edge-${edge.id}`}
+                  onClick={() => {
+                    if (!isValid) return;
+                    if (isPreview) {
+                      executeBuildRoad(edge.id, roomData.phase === 'setup_road', roomData.phase === 'free_roads');
                     } else {
-                      executeBuildSettlement(v.id, roomData.phase === 'setup_settlement');
+                      setPreviewTarget({ type: 'road', id: edge.id });
                     }
-                  } else {
-                    setPreviewTarget({ type: tType, id: v.id });
-                  }
-                }}
-                className={isValid ? 'cursor-pointer' : ''}
-              >
-                {v.owner !== null && ownerCol && v.building === 'settlement' && (
-                  <g filter="url(#shadow)">
-                    <polygon
-                      points={`${v.x},${v.y - 12} ${v.x + 11},${v.y - 3} ${v.x + 11},${v.y + 10} ${v.x - 11},${v.y + 10} ${v.x - 11},${v.y - 3}`}
-                      fill={ownerCol.hex}
-                      stroke="#111827"
-                      strokeWidth="4.2"
-                      strokeLinejoin="round"
-                    />
-                    <polygon
-                      points={`${v.x},${v.y - 11} ${v.x + 10},${v.y - 2} ${v.x + 10},${v.y + 9} ${v.x - 10},${v.y + 9} ${v.x - 10},${v.y - 2}`}
-                      fill={ownerCol.hex}
-                      stroke="#FFFFFF"
-                      strokeWidth="2"
-                      strokeLinejoin="round"
-                    />
-                  </g>
-                )}
+                  }}
+                  className={isValid ? 'cursor-pointer' : ''}
+                >
+                  {hasOwner && ownerCol ? (
+                    <g>
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke="#111827"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke="#FFFFFF"
+                        strokeWidth="9.2"
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke={ownerCol.hex}
+                        strokeWidth="6.5"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  ) : (
+                    <g>
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke={isPreview ? '#00E676' : 'rgba(255, 235, 59, 0.85)'}
+                        strokeWidth={isPreview ? '10' : '7'}
+                        strokeLinecap="round"
+                        strokeDasharray={isPreview ? 'none' : '4,4'}
+                      />
+                      <line
+                        x1={vStart.x}
+                        y1={vStart.y}
+                        x2={vEnd.x}
+                        y2={vEnd.y}
+                        stroke="transparent"
+                        strokeWidth="22"
+                      />
+                    </g>
+                  )}
+                </g>
+              );
+            })}
 
-                {v.owner !== null && ownerCol && v.building === 'city' && (
-                  <g filter="url(#shadow)">
-                    <rect
-                      x={v.x - 13}
-                      y={v.y - 11}
-                      width="26"
-                      height="22"
-                      rx="4"
-                      fill={ownerCol.hex}
-                      stroke="#111827"
-                      strokeWidth="4.5"
-                    />
-                    <rect
-                      x={v.x - 12}
-                      y={v.y - 10}
-                      width="24"
-                      height="20"
-                      rx="3.5"
-                      fill={ownerCol.hex}
-                      stroke="#FFFFFF"
-                      strokeWidth="2"
-                    />
-                    <text x={v.x} y={v.y + 4.5} textAnchor="middle" fontSize="12" fontWeight="900" fill="#FFF">
-                      🏰
-                    </text>
-                  </g>
-                )}
+            {/* 54 Vertices (Settlements & Cities) */}
+            {board.vertices.map((v) => {
+              const isSettlePhase =
+                isMyTurn &&
+                (roomData.phase === 'setup_settlement' || (roomData.phase === 'main' && buildMode === 'settlement'));
+              const isCityPhase = isMyTurn && roomData.phase === 'main' && buildMode === 'city';
 
-                {isValid && (
-                  <circle
-                    cx={v.x}
-                    cy={v.y}
-                    r={isPreview ? '13' : '10'}
-                    fill={isPreview ? '#00E676' : 'rgba(255, 235, 59, 0.9)'}
-                    stroke="#1B5E20"
-                    strokeWidth="2.5"
-                  />
-                )}
-                {isValid && (
-                  <circle cx={v.x} cy={v.y} r="18" fill="transparent" />
-                )}
-              </g>
-            );
-          })}
-        </svg>
+              const validSettle = isSettlePhase && canBuildSettlementAt(v, myPlayerIdx, roomData.phase === 'setup_settlement');
+              const validCity = isCityPhase && canUpgradeCityAt(v, myPlayerIdx);
+              const isValid = validSettle || validCity;
+              const isPreview =
+                (previewTarget?.type === 'settlement' || previewTarget?.type === 'city') && previewTarget?.id === v.id;
+
+              if (v.owner === null && !isValid) return null;
+
+              const ownerCol = v.owner !== null ? PLAYER_COLORS[roomData.players[v.owner]?.colorIdx] : null;
+
+              return (
+                <g
+                  key={`vertex-${v.id}`}
+                  onClick={() => {
+                    if (!isValid) return;
+                    const tType = validCity ? 'city' : 'settlement';
+                    if (isPreview) {
+                      if (validCity) {
+                        executeUpgradeCity(v.id);
+                      } else {
+                        executeBuildSettlement(v.id, roomData.phase === 'setup_settlement');
+                      }
+                    } else {
+                      setPreviewTarget({ type: tType, id: v.id });
+                    }
+                  }}
+                  className={isValid ? 'cursor-pointer' : ''}
+                >
+                  {v.owner !== null && ownerCol && v.building === 'settlement' && (
+                    <g filter="url(#shadow)">
+                      <polygon
+                        points={`${v.x},${v.y - 12} ${v.x + 11},${v.y - 3} ${v.x + 11},${v.y + 10} ${v.x - 11},${v.y + 10} ${v.x - 11},${v.y - 3}`}
+                        fill={ownerCol.hex}
+                        stroke="#111827"
+                        strokeWidth="4.2"
+                        strokeLinejoin="round"
+                      />
+                      <polygon
+                        points={`${v.x},${v.y - 11} ${v.x + 10},${v.y - 2} ${v.x + 10},${v.y + 9} ${v.x - 10},${v.y + 9} ${v.x - 10},${v.y - 2}`}
+                        fill={ownerCol.hex}
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+                  )}
+
+                  {v.owner !== null && ownerCol && v.building === 'city' && (
+                    <g filter="url(#shadow)">
+                      <rect
+                        x={v.x - 13}
+                        y={v.y - 11}
+                        width="26"
+                        height="22"
+                        rx="4"
+                        fill={ownerCol.hex}
+                        stroke="#111827"
+                        strokeWidth="4.5"
+                      />
+                      <rect
+                        x={v.x - 12}
+                        y={v.y - 10}
+                        width="24"
+                        height="20"
+                        rx="3.5"
+                        fill={ownerCol.hex}
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      />
+                      <text x={v.x} y={v.y + 4.5} textAnchor="middle" fontSize="12" fontWeight="900" fill="#FFF">
+                        🏰
+                      </text>
+                    </g>
+                  )}
+
+                  {isValid && (
+                    <circle
+                      cx={v.x}
+                      cy={v.y}
+                      r={isPreview ? '13' : '10'}
+                      fill={isPreview ? '#00E676' : 'rgba(255, 235, 59, 0.9)'}
+                      stroke="#1B5E20"
+                      strokeWidth="2.5"
+                    />
+                  )}
+                  {isValid && (
+                    <circle cx={v.x} cy={v.y} r="18" fill="transparent" />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </main>
 
       {/* ========================================== */}
@@ -3939,9 +4112,18 @@ export default function App() {
       <footer className="w-full shrink-0 bg-[#FDFBF7] border-t-2 border-amber-400 px-2.5 py-2 sm:px-4 shadow-2xl z-20">
         {/* Compact Latest Log Strip & Remaining Pieces Counter */}
         <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] bg-stone-100 px-2.5 py-1 rounded-lg border border-stone-200">
-          <div className="truncate font-semibold text-stone-700 flex-1">
-            📜 {roomData.logs?.[roomData.logs.length - 1] || 'ゲーム進行中'}
-          </div>
+          <button
+            onClick={() => setShowLogsModal(true)}
+            className="truncate font-semibold text-stone-700 hover:text-amber-900 flex-1 text-left flex items-center gap-1.5 min-w-0"
+            title="タップして全ログ履歴を表示"
+          >
+            <span className="truncate flex-1">
+              📜 {roomData.logs?.[roomData.logs.length - 1] || 'ゲーム進行中'}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-stone-200 hover:bg-amber-200 text-stone-700 font-black text-[9px] shrink-0">
+              履歴({roomData.logs?.length || 0})
+            </span>
+          </button>
           <div className="flex items-center gap-1.5 shrink-0 font-black text-[10px]">
             <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
               🏠残り{remainingSettlements}
@@ -4054,7 +4236,7 @@ export default function App() {
       {/* Modals & Drawers                           */}
       {/* ========================================== */}
 
-      {/* Alchemist Special Roll Bar (Floating above footer during Roll Phase) */}
+      {/* Alchemist Special Roll Bar */}
       {isMyTurn &&
         roomData.phase === 'roll' &&
         !isNormalMode &&
@@ -4247,7 +4429,16 @@ export default function App() {
       {roomData.phase === 'discard' && (roomData.pendingDiscards || []).includes(myPlayerIdx) && me && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
           <div className="bg-[#FDFBF7] rounded-3xl max-w-sm w-full p-5 border-4 border-red-500 shadow-2xl">
-            <h3 className="font-black text-lg text-red-700 mb-1">💥 バースト！手札を破棄してください</h3>
+            <div className="flex items-center justify-between mb-1">
+              <h3 className="font-black text-lg text-red-700 flex items-center gap-1.5">
+                💥 手札を破棄してください
+              </h3>
+              {isHumanTurnCountdown && (
+                <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs font-mono font-black">
+                  残り{timeLeftSec}秒
+                </span>
+              )}
+            </div>
             {(() => {
               const totalCards = RESOURCES.reduce((acc, r) => acc + (me.resources[r] || 0), 0);
               const burstLimit = !isNormalMode && me.role === 'saboteur' ? 9 : 8;
@@ -4256,7 +4447,9 @@ export default function App() {
               return (
                 <>
                   <p className="text-xs text-stone-600 mb-3">
-                    破棄する枚数を選択してください（<strong>{cur} / {req}枚</strong> 選択中）
+                    {roomData.lastDiceRoll?.rollerName ? `🎲 ${roomData.lastDiceRoll.rollerName} が「7」を出しました！` : '「7」が出ました！'}
+                    <br />
+                    破棄する資材を自分で選んでください（<strong>{cur} / {req}枚</strong> 選択中）
                   </p>
                   <div className="space-y-2 mb-4">
                     {RESOURCES.map((r) => {
@@ -4821,47 +5014,270 @@ export default function App() {
         </div>
       )}
 
-      {/* Public Development Card Usage Breakdown Modal */}
+      {/* Player Public Score Breakdown Modal */}
+      {showPlayerScoreModal !== null && roomData.players[showPlayerScoreModal] && (
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#FDFBF7] rounded-3xl max-w-sm w-full p-5 border-4 border-amber-400 shadow-2xl">
+            {(() => {
+              const targetIdx = showPlayerScoreModal;
+              const target = roomData.players[targetIdx];
+              const col = PLAYER_COLORS[target.colorIdx];
+              const settleCount = board.vertices.filter(
+                (v) => v.owner === targetIdx && v.building === 'settlement'
+              ).length;
+              const cityCount = board.vertices.filter(
+                (v) => v.owner === targetIdx && v.building === 'city'
+              ).length;
+              const hasLongestRoad = roomData.longestRoadOwner === targetIdx;
+              const hasLargestArmy = roomData.largestArmyOwner === targetIdx;
+              const longestRoadLen = calculateLongestRoadForPlayer(targetIdx, board);
+              const knightsCount = target.knightsPlayed || 0;
+              const publicTotalVP =
+                settleCount * 1 +
+                cityCount * 2 +
+                (hasLongestRoad ? 2 : 0) +
+                (hasLargestArmy ? 2 : 0);
+              const canSpy =
+                !isNormalMode &&
+                me?.role === 'fortuneteller' &&
+                targetIdx !== myPlayerIdx &&
+                target.role !== 'purist';
+
+              return (
+                <>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0 shadow-xs"
+                        style={{ backgroundColor: col.hex }}
+                      />
+                      <h3 className="font-black text-base text-stone-900 truncate">
+                        📊 {target.name} の公開得点内訳
+                      </h3>
+                    </div>
+                    <button
+                      onClick={() => setShowPlayerScoreModal(null)}
+                      className="p-1 rounded-full bg-stone-200 hover:bg-stone-300 shrink-0"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <div className="p-3 rounded-2xl bg-amber-50 border-2 border-amber-300 flex items-center justify-between mb-3">
+                    <span className="text-xs font-black text-amber-900">公開されている合計ポイント</span>
+                    <span className="text-xl font-black text-amber-800">{publicTotalVP} VP</span>
+                  </div>
+
+                  <div className="space-y-2 text-xs mb-3">
+                    <div className="p-2.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between">
+                      <span className="font-bold text-stone-700">🏠 開拓地（{settleCount}軒 × 1点）</span>
+                      <span className="font-black text-stone-900">{settleCount * 1} VP</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between">
+                      <span className="font-bold text-stone-700">🏰 都市（{cityCount}軒 × 2点）</span>
+                      <span className="font-black text-stone-900">{cityCount * 2} VP</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-stone-700 block">👑 最長交易路（街道王）</span>
+                        <span className="text-[10px] text-stone-500">現在の最長連続道路：{longestRoadLen}本</span>
+                      </div>
+                      <span className="font-black text-stone-900">{hasLongestRoad ? '+2 VP' : '0 VP'}</span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-white border border-stone-200 flex items-center justify-between">
+                      <div>
+                        <span className="font-bold text-stone-700 block">🛡️ 最大騎士力（騎士王）</span>
+                        <span className="text-[10px] text-stone-500">使用済み騎士カード：{knightsCount}枚</span>
+                      </div>
+                      <span className="font-black text-stone-900">{hasLargestArmy ? '+2 VP' : '0 VP'}</span>
+                    </div>
+                  </div>
+
+                  {canSpy && (
+                    <button
+                      onClick={() => {
+                        setShowPlayerScoreModal(null);
+                        setShowSpyModal(targetIdx);
+                      }}
+                      className="w-full py-2.5 mb-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-black text-xs flex items-center justify-center gap-1.5"
+                    >
+                      <Eye className="w-4 h-4" />
+                      🔮 占い師の透視：開発カードを見る
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => setShowPlayerScoreModal(null)}
+                    className="w-full py-2.5 rounded-xl bg-stone-800 text-white font-black text-xs"
+                  >
+                    閉じる
+                  </button>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Public Development Card & Resource Supply Breakdown Modal */}
       {showDevSummaryModal && (
         <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
           <div className="bg-[#FDFBF7] rounded-3xl max-w-md w-full p-5 border-4 border-amber-400 shadow-2xl max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-black text-base text-stone-900 flex items-center gap-1.5">
                 <ScrollText className="w-5 h-5 text-amber-700" />
-                公開開発カード使用状況（内訳）
+                資材＆開発カード 内訳状況
               </h3>
               <button onClick={() => setShowDevSummaryModal(false)} className="p-1 rounded-full bg-stone-200">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-[11px] text-stone-600 mb-3 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
-              山札残り：<strong>{roomData.devDeck?.length || 0}枚</strong> ／ 各プレイヤーの公開済みアクション（使用済み騎士枚数・未公開手札枚数）を確認できます。
-            </p>
-            <div className="space-y-2">
-              {roomData.players.map((p, idx) => {
-                const col = PLAYER_COLORS[p.colorIdx];
-                const unplayedCount = (p.devCards?.length || 0) + (p.newDevCards?.length || 0);
-                return (
-                  <div key={p.uid} className="p-3 rounded-2xl bg-white border border-stone-200 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ backgroundColor: col.hex }} />
-                      <span className="font-black text-stone-900 truncate">{p.name}</span>
+
+            {/* Resource Cards Supply Section (19 per resource) */}
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-black text-stone-800">📦 全体の資材流通状況（各19枚・計95枚）</span>
+                <span className="text-[11px] font-black text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full">
+                  場に出ている計 {95 - RESOURCES.reduce((sum, r) => sum + (bankSupply[r] ?? 19), 0)} / 95枚
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {RESOURCES.map((r) => {
+                  const info = RESOURCE_LABELS[r];
+                  const remainingInBank = bankSupply[r] ?? 19;
+                  const inPlayCount = 19 - remainingInBank;
+                  const inPlayPct = Math.round((inPlayCount / 19) * 100);
+                  return (
+                    <div key={`res-stat-${r}`} className="p-2.5 rounded-2xl bg-white border border-stone-200 text-xs">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="font-black text-stone-900 flex items-center gap-1">
+                          <span>{info.icon}</span>
+                          <span>{info.name}</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 font-black">
+                            場に出ている：{inPlayCount} / 19枚
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full font-black ${
+                              remainingInBank === 0
+                                ? 'bg-red-100 text-red-700'
+                                : 'bg-stone-100 text-stone-700'
+                            }`}
+                          >
+                            銀行残 {remainingInBank}枚
+                          </span>
+                        </div>
+                      </div>
+                      <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{ width: `${inPlayPct}%`, backgroundColor: info.color }}
+                        />
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 font-bold">
-                      <span className="px-2 py-0.5 rounded bg-red-50 text-red-800 border border-red-200">
-                        ⚔️使用済騎士: {p.knightsPlayed || 0}枚
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Development Cards Section (25 total) */}
+            <div className="mb-1.5">
+              <span className="text-xs font-black text-stone-800 block mb-1.5">
+                📜 開発カード初期枚数・種類別割合（全25枚・残り {roomData.devDeck?.length || 0}枚）
+              </span>
+            </div>
+
+            <div className="space-y-2 mb-3">
+              {[
+                { type: 'knight', count: 14, pct: '56.0%', barColor: 'bg-red-500' },
+                { type: 'vp', count: 5, pct: '20.0%', barColor: 'bg-amber-500' },
+                { type: 'road_building', count: 2, pct: '8.0%', barColor: 'bg-emerald-500' },
+                { type: 'year_of_plenty', count: 2, pct: '8.0%', barColor: 'bg-blue-500' },
+                { type: 'monopoly', count: 2, pct: '8.0%', barColor: 'bg-purple-500' },
+              ].map((item) => {
+                const info = DEV_CARD_INFO[item.type];
+                return (
+                  <div key={item.type} className="p-3 rounded-2xl bg-white border border-stone-200 text-xs">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-black text-sm text-stone-900">
+                        {info.icon} {info.name}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
-                        📜未公開札: {unplayedCount}枚
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-800 font-black">
+                          初期 {item.count}枚
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-black">
+                          {item.pct}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden mb-1.5">
+                      <div className={`h-full ${item.barColor} rounded-full`} style={{ width: item.pct }} />
+                    </div>
+                    <p className="text-[11px] text-stone-600">{info.desc}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={() => setShowDevSummaryModal(false)}
+              className="w-full py-2.5 rounded-xl bg-stone-800 text-white font-black text-xs"
+            >
+              閉じる
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Full Game Log History Modal */}
+      {showLogsModal && (
+        <div className="fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+          <div className="bg-[#FDFBF7] rounded-3xl max-w-md w-full p-5 border-4 border-amber-400 shadow-2xl max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between mb-3 shrink-0">
+              <h3 className="font-black text-base text-stone-900 flex items-center gap-1.5">
+                <ScrollText className="w-5 h-5 text-amber-700" />
+                ゲームログ履歴（全{roomData.logs?.length || 0}件）
+              </h3>
+              <button
+                onClick={() => setShowLogsModal(false)}
+                className="p-1 rounded-full bg-stone-200 hover:bg-stone-300"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-1.5 pr-1 mb-3 text-xs">
+              {[...(roomData.logs || [])].reverse().map((logText, idx) => {
+                const logNumber = (roomData.logs?.length || 0) - idx;
+                const isLatest = idx === 0;
+                return (
+                  <div
+                    key={logNumber}
+                    className={`p-2.5 rounded-xl border ${
+                      isLatest
+                        ? 'bg-amber-50 border-amber-400 text-stone-900 font-bold'
+                        : 'bg-white border-stone-200 text-stone-700 font-medium'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <span className="text-[10px] font-mono font-black text-stone-400 shrink-0 mt-0.5">
+                        #{logNumber}
                       </span>
+                      <span className="leading-relaxed break-words">{logText}</span>
                     </div>
                   </div>
                 );
               })}
             </div>
+
             <button
-              onClick={() => setShowDevSummaryModal(false)}
-              className="w-full mt-4 py-2.5 rounded-xl bg-stone-800 text-white font-black text-xs"
+              onClick={() => setShowLogsModal(false)}
+              className="w-full py-2.5 rounded-xl bg-stone-800 text-white font-black text-xs shrink-0"
             >
               閉じる
             </button>
