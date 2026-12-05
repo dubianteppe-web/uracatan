@@ -49,12 +49,12 @@ import {
 // Firebase Initialization (Environment Safe)
 // ==========================================
 const defaultStandAloneConfig = {
-  apiKey: 'AIzaSyDummyKeyReplaceWithYours',
-  authDomain: 'uracatan-demo.firebaseapp.com',
-  projectId: 'uracatan-demo',
-  storageBucket: 'uracatan-demo.appspot.com',
-  messagingSenderId: '1234567890',
-  appId: '1:1234567890:web:abcdef123456',
+  apiKey: "AIzaSyC640NLPgVKkhrw9Q66f6J7qgehl2t1Q8w",
+  authDomain: "uracatan.firebaseapp.com",
+  projectId: "uracatan",
+  storageBucket: "uracatan.firebasestorage.app",
+  messagingSenderId: "365390893213",
+  appId: "1:365390893213:web:a9b8ceeb5d11fa22bf0474",
 };
 
 const firebaseConfig =
